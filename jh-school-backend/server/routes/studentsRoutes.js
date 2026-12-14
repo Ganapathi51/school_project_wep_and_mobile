@@ -1,0 +1,16 @@
+import { Router } from 'express'
+import * as studentsController from '../controllers/studentsController.js'
+import { asyncRoute, requireAuth, requireRole, requireWriteRole } from '../middleware/auth.js'
+
+const router = Router()
+
+router.use('/students', requireAuth, requireRole('super_admin', 'admin', 'teacher', 'student'), requireWriteRole('super_admin', 'admin'))
+
+router.get('/students', asyncRoute(studentsController.list))
+router.get('/students/academic-options', asyncRoute(studentsController.academicOptions))
+router.get('/students/:id', asyncRoute(studentsController.getById))
+router.post('/students', asyncRoute(studentsController.create))
+router.put('/students/:id', asyncRoute(studentsController.update))
+router.delete('/students/:id', asyncRoute(studentsController.remove))
+
+export default router

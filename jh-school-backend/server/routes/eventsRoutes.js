@@ -1,0 +1,21 @@
+import { Router } from 'express'
+import * as eventsController from '../controllers/eventsController.js'
+import { asyncRoute, requireAuth, requireRole, requireWriteRole } from '../middleware/auth.js'
+
+const router = Router()
+
+router.use('/event-types', requireAuth, requireRole('super_admin', 'admin', 'teacher', 'student'), requireWriteRole('super_admin', 'admin'))
+router.use('/events', requireAuth, requireRole('super_admin', 'admin', 'teacher', 'student'), requireWriteRole('super_admin', 'admin'))
+
+router.get('/event-types', asyncRoute(eventsController.listTypes))
+router.post('/event-types', asyncRoute(eventsController.createType))
+router.put('/event-types/:id', asyncRoute(eventsController.updateType))
+router.delete('/event-types/:id', asyncRoute(eventsController.removeType))
+
+router.get('/events/bootstrap', asyncRoute(eventsController.bootstrap))
+router.get('/events', asyncRoute(eventsController.listEvents))
+router.post('/events', asyncRoute(eventsController.createEvent))
+router.put('/events/:id', asyncRoute(eventsController.updateEvent))
+router.delete('/events/:id', asyncRoute(eventsController.removeEvent))
+
+export default router

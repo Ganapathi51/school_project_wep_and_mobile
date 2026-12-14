@@ -1,0 +1,13 @@
+services:
+  - type: web
+    name: jh-school-frontend
+    runtime: static
+    buildCommand: npm install && npm run build
+    staticPublishPath: dist
+    routes:
+      - type: rewrite
+        source: /*
+        destination: /index.html
+    envVars:
+      - key: VITE_API_BASE_URL
+        value: https://phpstack-1694295-6816855.cloudwaysapps.com/backend

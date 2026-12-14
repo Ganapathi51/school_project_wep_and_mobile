@@ -1,0 +1,29 @@
+# Environment & secrets
+.env
+.env.local
+.env.*.local
+
+# Node / Web builds
+node_modules/
+dist/
+.vite/
+coverage/
+
+# Flutter / Dart / Mobile builds
+.dart_tool/
+.pub-cache/
+.pub/
+build/
+**/build/
+*.apk
+apks/
+android/app/debug/
+android/app/profile/
+android/app/release/
+
+# Logs, OS & Editor artifacts
+*.log
+.DS_Store
+.idea/
+*.iml
+~$*
