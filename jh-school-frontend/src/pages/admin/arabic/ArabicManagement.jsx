@@ -18,6 +18,7 @@ import {
   Users,
 } from 'lucide-react'
 import { arabicApi, normalizeYearParam } from '../../../data/arabicStore'
+import { StudentDetailsModal } from '../../../components/StudentDetailsModal'
 import {
   ConfirmDialog,
   EmptyState,
@@ -114,6 +115,7 @@ export function ArabicManagement() {
 
   const [rosterModal, setRosterModal] = useState({ open: false, loading: false, section: null, students: [] })
   const [studentHistoryModal, setStudentHistoryModal] = useState({ open: false, loading: false, studentName: '', rows: [] })
+  const [viewingStudentId, setViewingStudentId] = useState(null)
   const [confirmState, setConfirmState] = useState({ open: false, title: '', message: '', onConfirm: null })
 
   const campusBranches = useMemo(() => {
@@ -1341,7 +1343,13 @@ export function ArabicManagement() {
                           {filteredAllocations.map((alloc) => (
                             <tr key={alloc.id} className="hover:bg-slate-50/70">
                               <td className="px-4 py-2.5">
-                                <p className="font-bold text-slate-900">{alloc.studentName}</p>
+                                <button
+                                  type="button"
+                                  onClick={() => setViewingStudentId(alloc.studentId || alloc.admissionNo)}
+                                  className="font-bold text-slate-900 hover:text-emerald-700 hover:underline text-left cursor-pointer"
+                                >
+                                  {alloc.studentName}
+                                </button>
                                 <p className="font-mono text-[10.5px] text-slate-400">{alloc.admissionNo}</p>
                               </td>
                               <td className="px-4 py-2.5">
@@ -1360,6 +1368,14 @@ export function ArabicManagement() {
                                     className="inline-flex items-center gap-1 rounded-lg border border-sky-200 bg-sky-50 px-2.5 py-1 text-[10.5px] font-bold text-sky-700 hover:bg-sky-100 cursor-pointer"
                                   >
                                     <ArrowRightLeft className="h-3 w-3" /> {alloc.status === 'Active' ? 'Reassign' : 'Reactivate'}
+                                  </button>
+                                  <button
+                                    type="button"
+                                    onClick={() => setViewingStudentId(alloc.studentId || alloc.admissionNo)}
+                                    title="View Role-Scoped Student Details"
+                                    className="rounded-lg border border-slate-200 bg-white p-1.5 text-slate-600 hover:text-emerald-700 hover:bg-slate-50 cursor-pointer"
+                                  >
+                                    <Eye className="h-3.5 w-3.5" />
                                   </button>
                                   <button
                                     type="button"
@@ -1790,6 +1806,13 @@ export function ArabicManagement() {
         title={confirmState.title}
         message={confirmState.message}
       />
+
+      {viewingStudentId && (
+        <StudentDetailsModal
+          studentId={viewingStudentId}
+          onClose={() => setViewingStudentId(null)}
+        />
+      )}
     </div>
   )
 }

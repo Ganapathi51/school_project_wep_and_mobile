@@ -15,6 +15,10 @@ import 'screens/admin_events_screen.dart';
 import 'screens/admin_exam_master_screen.dart';
 import 'screens/admin_fees_finance_screen.dart';
 import 'screens/admin_homework_screen.dart';
+import 'screens/admin_incidents_screen.dart';
+import 'screens/admin_property_maintenance_screen.dart';
+import 'screens/admin_staff_admission_screen.dart';
+import 'screens/admin_staff_salary_screen.dart';
 import 'screens/admin_inventory_screen.dart';
 import 'screens/admin_office_accounting_screen.dart';
 import 'screens/admin_online_exam_screen.dart';
@@ -58,6 +62,10 @@ class AdminRouter {
     'daily-activities',
     'daily-activity',
     'activity',
+    'incidents',
+    'property-maintenance',
+    'staff-admission',
+    'staff-salary',
     'attendance',
     'qr-attendance',
     'events',
@@ -129,6 +137,14 @@ class AdminRouter {
       case 'daily-activity':
       case 'activity':
         return AdminDailyActivitiesScreen(state: state);
+      case 'incidents':
+        return AdminIncidentsScreen(state: state);
+      case 'property-maintenance':
+        return AdminPropertyMaintenanceScreen(state: state);
+      case 'staff-admission':
+        return AdminStaffAdmissionScreen(state: state);
+      case 'staff-salary':
+        return AdminStaffSalaryScreen(state: state);
       case 'attendance':
         return AdminAttendanceScreen(state: state);
       case 'qr-attendance':

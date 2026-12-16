@@ -3,6 +3,7 @@ import { isBranchScoped, ROLES } from '../auth/roles.js'
 import { parseAdmissionData, validBranchId, validImageDataUrl } from '../utils/helpers.js'
 import { syncStudentGuardiansToParents } from '../utils/parentSync.js'
 import { syncArabicAllocationsForStudent } from '../utils/arabicSync.js'
+import { buildRoleScopedStudentDetails } from '../utils/studentDetailsBuilder.js'
 import {
   countSectionOccupancy,
   enrichSectionsWithCapacity,
@@ -76,6 +77,14 @@ export async function getById(req, res) {
     return res.status(403).json({ message: 'You do not have permission to view students from another campus.' })
   }
   return res.json({ student: normalizeStudentRecord(row.record_data, row.photo_data) })
+}
+
+export async function getFullDetails(req, res) {
+  const result = await buildRoleScopedStudentDetails(req.user, req.params.id)
+  if (result.errorStatus) {
+    return res.status(result.errorStatus).json({ message: result.message })
+  }
+  return res.json(result)
 }
 
 export async function academicOptions(req, res) {

@@ -6,6 +6,7 @@ import 'package:google_fonts/google_fonts.dart';
 import 'package:jhschool/models/models.dart';
 import 'package:jhschool/state/app_state.dart';
 import 'package:jhschool/widgets/notification_sheet.dart';
+import 'package:jhschool/widgets/student_details_popup.dart';
 
 class StudentProfileScreen extends StatefulWidget {
   final AppState? state;
@@ -272,31 +273,73 @@ class _StudentProfileScreenState extends State<StudentProfileScreen> {
 
                   SizedBox(height: 16.h),
 
-                  // 3. Mark Upload Card
+                  // 3. Homework Notification Sound Preference Card
+                  if (widget.state != null) ...[
+                    _buildNotificationSoundCard(),
+                    SizedBox(height: 16.h),
+                  ],
+
+                  // 4. Mark Upload Card
                   _buildMarkUploadCard(),
 
                   SizedBox(height: 20.h),
 
                   // Logout / Sign Out Tile
                   Center(
-                    child: TextButton.icon(
-                      style: TextButton.styleFrom(
-                        foregroundColor: const Color(0xFFEF4444),
-                        padding: EdgeInsets.symmetric(
-                            horizontal: 20.w, vertical: 10.h),
-                        shape: RoundedRectangleBorder(
-                          borderRadius: BorderRadius.circular(14.r),
+                    child: Column(
+                      mainAxisSize: MainAxisSize.min,
+                      children: [
+                        if (widget.state != null)
+                          Padding(
+                            padding: EdgeInsets.only(bottom: 10.h),
+                            child: OutlinedButton.icon(
+                              style: OutlinedButton.styleFrom(
+                                side: const BorderSide(color: Color(0xFF1D4ED8)),
+                                foregroundColor: const Color(0xFF1D4ED8),
+                                padding: EdgeInsets.symmetric(horizontal: 18.w, vertical: 10.h),
+                                shape: RoundedRectangleBorder(
+                                  borderRadius: BorderRadius.circular(14.r),
+                                ),
+                              ),
+                              onPressed: () {
+                                final st = widget.state!;
+                                final sid = _liveProfile?.id ?? st.authUser?.studentId ?? '';
+                                showStudentDetailsPopup(
+                                  context,
+                                  initialName: _liveProfile?.name ?? 'Student Details',
+                                  loadDetails: () => st.studentService.fetchStudentFullDetails(sid),
+                                );
+                              },
+                              icon: const Icon(Icons.badge_outlined, size: 18),
+                              label: Text(
+                                'View Full Student Details Popup',
+                                style: GoogleFonts.inter(
+                                  fontSize: 13.sp,
+                                  fontWeight: FontWeight.w700,
+                                ),
+                              ),
+                            ),
+                          ),
+                        TextButton.icon(
+                          style: TextButton.styleFrom(
+                            foregroundColor: const Color(0xFFEF4444),
+                            padding: EdgeInsets.symmetric(
+                                horizontal: 20.w, vertical: 10.h),
+                            shape: RoundedRectangleBorder(
+                              borderRadius: BorderRadius.circular(14.r),
+                            ),
+                          ),
+                          onPressed: _handleLogout,
+                          icon: const Icon(Icons.logout_rounded, size: 18),
+                          label: Text(
+                            'Logout from Profile',
+                            style: GoogleFonts.inter(
+                              fontSize: 13.5.sp,
+                              fontWeight: FontWeight.w700,
+                            ),
+                          ),
                         ),
-                      ),
-                      onPressed: _handleLogout,
-                      icon: const Icon(Icons.logout_rounded, size: 18),
-                      label: Text(
-                        'Logout from Profile',
-                        style: GoogleFonts.inter(
-                          fontSize: 13.5.sp,
-                          fontWeight: FontWeight.w700,
-                        ),
-                      ),
+                      ],
                     ),
                   ),
                 ],
@@ -864,6 +907,96 @@ class _StudentProfileScreenState extends State<StudentProfileScreen> {
         ],
       ),
     ).animate().fadeIn(duration: 260.ms);
+  }
+
+  Widget _buildNotificationSoundCard() {
+    final appState = widget.state!;
+    return ListenableBuilder(
+      listenable: appState,
+      builder: (_, _) => Container(
+        padding: EdgeInsets.all(16.w),
+        decoration: BoxDecoration(
+          color: Colors.white,
+          borderRadius: BorderRadius.circular(20.r),
+          boxShadow: [
+            BoxShadow(
+              color: const Color(0xFF0F172A).withValues(alpha: 0.04),
+              blurRadius: 6,
+              offset: const Offset(0, 2),
+            ),
+          ],
+        ),
+        child: Row(
+          children: [
+            Container(
+              width: 44.w,
+              height: 44.w,
+              decoration: BoxDecoration(
+                color: const Color(0xFFEFF6FF),
+                borderRadius: BorderRadius.circular(12.r),
+              ),
+              child: Icon(
+                Icons.music_note_rounded,
+                color: const Color(0xFF1D4ED8),
+                size: 22.sp,
+              ),
+            ),
+            SizedBox(width: 12.w),
+            Expanded(
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Text(
+                    'Homework Alert Sound',
+                    style: GoogleFonts.inter(
+                      fontSize: 14.sp,
+                      fontWeight: FontWeight.w800,
+                      color: const Color(0xFF0F172A),
+                    ),
+                  ),
+                  SizedBox(height: 2.h),
+                  Text(
+                    appState.soundSettings.displayLabel,
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                    style: GoogleFonts.inter(
+                      fontSize: 12.sp,
+                      fontWeight: FontWeight.w600,
+                      color: const Color(0xFF64748B),
+                    ),
+                  ),
+                ],
+              ),
+            ),
+            TextButton(
+              onPressed: () => appState.testNotificationSound(),
+              child: Text(
+                'Test',
+                style: GoogleFonts.inter(fontSize: 12.sp, fontWeight: FontWeight.w700),
+              ),
+            ),
+            OutlinedButton(
+              onPressed: () => showNotificationSoundPickerSheet(context, appState),
+              style: OutlinedButton.styleFrom(
+                side: const BorderSide(color: Color(0xFF1D4ED8), width: 1.2),
+                padding: EdgeInsets.symmetric(horizontal: 10.w, vertical: 6.h),
+                shape: RoundedRectangleBorder(
+                  borderRadius: BorderRadius.circular(16.r),
+                ),
+              ),
+              child: Text(
+                'Change',
+                style: GoogleFonts.inter(
+                  fontSize: 12.sp,
+                  fontWeight: FontWeight.w800,
+                  color: const Color(0xFF1D4ED8),
+                ),
+              ),
+            ),
+          ],
+        ),
+      ),
+    );
   }
 
   Widget _buildUploadDocumentTile({

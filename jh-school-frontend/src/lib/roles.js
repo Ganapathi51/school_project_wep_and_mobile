@@ -30,6 +30,7 @@ export const ADMIN_MODULE_OPTIONS = [
   { id: 'students', label: 'Student Details', group: 'Core & Operations', defaultRoute: '/admin/students' },
   { id: 'parents', label: 'Parents Directory', group: 'Core & Operations', defaultRoute: '/admin/parents' },
   { id: 'employee', label: 'Employees & Staff', group: 'Core & Operations', defaultRoute: '/admin/employee' },
+  { id: 'salary', label: 'Staff Salary & Payroll', group: 'Accounts (Kanakku Valakku)', defaultRoute: '/admin/employee/salary' },
   { id: 'attendance', label: 'Attendance Registers', group: 'Core & Operations', defaultRoute: '/admin/attendance' },
   { id: 'qr_attendance', label: 'QR Code Attendance', group: 'Core & Operations', defaultRoute: '/admin/qr-attendance/school' },
   { id: 'academic', label: 'Academic & Classes', group: 'Academics & Exams', defaultRoute: '/admin/academics/control-classes' },
@@ -39,6 +40,8 @@ export const ADMIN_MODULE_OPTIONS = [
   { id: 'online_exam', label: 'Online Exam', group: 'Academics & Exams', defaultRoute: '/admin/online-exam' },
   { id: 'supervision', label: 'Transport / Supervision', group: 'Campus & Others', defaultRoute: '/admin/transport/route-master' },
   { id: 'daily_activities', label: 'Daily Activities', group: 'Campus & Others', defaultRoute: '/admin/daily-activities/activities' },
+  { id: 'incidents', label: 'Incident / Behaviour Management', group: 'Campus & Others', defaultRoute: '/admin/incidents' },
+  { id: 'property_maintenance', label: 'School Property Maintenance', group: 'Campus & Others', defaultRoute: '/admin/property-maintenance' },
   { id: 'events', label: 'Events & Notices', group: 'Campus & Others', defaultRoute: '/admin/events/events' },
   { id: 'inventory', label: 'Inventory', group: 'Campus & Others', defaultRoute: '/admin/inventory' },
   { id: 'cards', label: 'Card Management & ID Cards', group: 'Campus & Others', defaultRoute: '/admin/cards' },
@@ -58,13 +61,21 @@ const ROLE_MODULES = {
     'exams',
     'online_exam',
     'daily_activities',
+    'incidents',
+    'property_maintenance',
+    'salary',
     'attendance',
     'qr_attendance',
     'events',
+    'staff_duties',
     'frontend',
   ]),
   arabic_staff: new Set([
     'arabic',
+    'incidents',
+    'property_maintenance',
+    'salary',
+    'staff_duties',
     'frontend',
   ]),
   student: new Set([
@@ -85,6 +96,8 @@ const ROUTE_PREFIX_TO_MODULE = [
   ['/admin/students/deactivate', 'students'],
   ['/admin/students', 'students'],
   ['/admin/parents', 'parents'],
+  ['/admin/employee/duties', 'staff_duties'],
+  ['/admin/employee/salary', 'salary'],
   ['/admin/employee', 'employee'],
   ['/admin/cards', 'cards'],
   ['/admin/academics', 'academic'],
@@ -95,6 +108,8 @@ const ROUTE_PREFIX_TO_MODULE = [
   ['/admin/online-exam', 'online_exam'],
   ['/admin/transport', 'supervision'],
   ['/admin/daily-activities', 'daily_activities'],
+  ['/admin/incidents', 'incidents'],
+  ['/admin/property-maintenance', 'property_maintenance'],
   ['/admin/attendance/employee', 'attendance'],
   ['/admin/attendance', 'attendance'],
   ['/admin/qr-attendance/settings', 'qr_attendance'],
@@ -132,6 +147,18 @@ export function canAccessModule(userOrRole, moduleId) {
   if (role === 'admin' && moduleId === 'dashboard') return false
   if (moduleId === 'branches' || moduleId === 'settings') return false
   if (role === 'admin' && allowedSet) {
+    if (moduleId === 'staff_duties') {
+      return allowedSet.has('employee') || allowedSet.has('staff_duties')
+    }
+    if (moduleId === 'salary') {
+      return allowedSet.has('salary') || allowedSet.has('employee') || allowedSet.has('office_accounting')
+    }
+    if (moduleId === 'incidents') {
+      return allowedSet.has('incidents') || allowedSet.has('students') || allowedSet.has('academic')
+    }
+    if (moduleId === 'property_maintenance') {
+      return allowedSet.has('property_maintenance') || allowedSet.has('inventory') || allowedSet.has('supervision')
+    }
     return allowedSet.has(moduleId)
   }
   const allowed = ROLE_MODULES[role]

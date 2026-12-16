@@ -123,6 +123,10 @@ class StudentService {
     return _profileFromJson(students.first);
   }
 
+  Future<Map<String, dynamic>> fetchStudentFullDetails(String studentId) async {
+    return _client.get('/students/${Uri.encodeComponent(studentId)}/details');
+  }
+
   Future<StudentAttendanceSummary> fetchMyAttendanceSummary() async {
     final data = await _client.get('/attendance/my-summary');
     return StudentAttendanceSummary.fromJson(data);
@@ -167,6 +171,32 @@ class StudentService {
     return ((data['events'] as List?) ?? const [])
         .whereType<Map<String, dynamic>>()
         .toList();
+  }
+
+  Future<Map<String, dynamic>> fetchDailyActivityReport({
+    String? date,
+    String? source,
+  }) async {
+    return _client.get(
+      '/daily-activities/report',
+      query: {
+        if (date != null && date.isNotEmpty) 'date': date,
+        if (source != null && source.isNotEmpty) 'source': source,
+      },
+    );
+  }
+
+  Future<Map<String, dynamic>> fetchDailyActivityMonthlyReport({
+    String? month,
+    String? source,
+  }) async {
+    return _client.get(
+      '/daily-activities/monthly-report',
+      query: {
+        if (month != null && month.isNotEmpty) 'month': month,
+        if (source != null && source.isNotEmpty) 'source': source,
+      },
+    );
   }
 
   Future<Map<String, dynamic>> fetchAcademicBootstrap() async {

@@ -234,6 +234,40 @@ class TeacherService {
     );
   }
 
+  Future<Map<String, dynamic>> fetchDailyActivityReport({
+    String? date,
+    String? branchId,
+    String? roleFilter,
+    String? source,
+  }) async {
+    return _client.get(
+      '/daily-activities/report',
+      query: {
+        if (date != null && date.isNotEmpty) 'date': date,
+        if (branchId != null && branchId.isNotEmpty) 'branchId': branchId,
+        if (roleFilter != null && roleFilter.isNotEmpty) 'roleFilter': roleFilter,
+        if (source != null && source.isNotEmpty) 'source': source,
+      },
+    );
+  }
+
+  Future<Map<String, dynamic>> fetchDailyActivityMonthlyReport({
+    String? month,
+    String? branchId,
+    String? roleFilter,
+    String? source,
+  }) async {
+    return _client.get(
+      '/daily-activities/monthly-report',
+      query: {
+        if (month != null && month.isNotEmpty) 'month': month,
+        if (branchId != null && branchId.isNotEmpty) 'branchId': branchId,
+        if (roleFilter != null && roleFilter.isNotEmpty) 'roleFilter': roleFilter,
+        if (source != null && source.isNotEmpty) 'source': source,
+      },
+    );
+  }
+
   Future<TeacherHomeworkBootstrap> fetchHomeworkBootstrap() async {
     final data = await _client.get('/homework/bootstrap');
     final rawSubjects = (data['subjectsByClass'] as Map<String, dynamic>?) ?? const {};
@@ -266,6 +300,9 @@ class TeacherService {
     String description = '',
     String branchId = '1',
     String? attachmentName,
+    bool notifyStudents = true,
+    String? notificationSound,
+    String? customSoundName,
   }) async {
     final data = await _client.post(
       '/homework',
@@ -279,10 +316,20 @@ class TeacherService {
         'branchId': branchId == 'all' ? '1' : branchId,
         if (attachmentName != null)
           'attachment': {'name': attachmentName},
+        'notifyStudents': notifyStudents,
+        if (notificationSound != null && notificationSound.isNotEmpty)
+          'notificationSound': notificationSound,
+        if (customSoundName != null && customSoundName.isNotEmpty)
+          'customSoundName': customSoundName,
         'status': 'Published',
       },
     );
-    return (data['assignment'] as Map<String, dynamic>?) ?? const {};
+    final assignment = (data['assignment'] as Map<String, dynamic>?) ?? const {};
+    return {
+      ...assignment,
+      '_notificationsSent': data['notificationsSent'] ?? 0,
+      '_studentNotificationsSent': data['studentNotificationsSent'] ?? 0,
+    };
   }
 
   Future<void> updateHomework(String id, Map<String, dynamic> patch) async {
@@ -312,5 +359,50 @@ class TeacherService {
           .whereType<Map<String, dynamic>>()
           .toList(),
     );
+  }
+
+  Future<Map<String, dynamic>> fetchStaffDutiesBootstrap() async {
+    return _client.get('/staff-duties/bootstrap');
+  }
+
+  Future<Map<String, dynamic>> updateMyDutyStatus({
+    required String id,
+    required String status,
+    String remarks = '',
+  }) async {
+    return _client.put(
+      '/staff-duties/${Uri.encodeComponent(id)}',
+      body: {'status': status, 'remarks': remarks},
+    );
+  }
+
+  Future<Map<String, dynamic>> fetchStudentFullDetails(String studentId) async {
+    return _client.get('/students/${Uri.encodeComponent(studentId)}/details');
+  }
+
+  Future<Map<String, dynamic>> fetchIncidentsBootstrap() async {
+    return _client.get('/incidents/bootstrap');
+  }
+
+  Future<Map<String, dynamic>> createIncident(Map<String, dynamic> payload) async {
+    return _client.post('/incidents', body: payload);
+  }
+
+  Future<void> deleteIncident(String id) async {
+    await _client.delete('/incidents/${Uri.encodeComponent(id)}');
+  }
+
+  Future<Map<String, dynamic>> fetchPropertyMaintenanceBootstrap() async {
+    return _client.get('/property-maintenance/bootstrap');
+  }
+
+  Future<Map<String, dynamic>> createPropertyMaintenance(Map<String, dynamic> payload) async {
+    return _client.post('/property-maintenance', body: payload);
+  }
+
+  Future<Map<String, dynamic>> fetchMySalaryBootstrap({String? month}) async {
+    return _client.get('/salary/bootstrap', query: {
+      if (month != null && month.isNotEmpty) 'month': month,
+    });
   }
 }

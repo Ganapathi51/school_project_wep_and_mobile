@@ -24,6 +24,10 @@ class _DailyActivityManagementScreenState
 
   late List<Map<String, dynamic>> _activities;
   List<Map<String, dynamic>> _rawApiActivities = const [];
+  Map<String, dynamic> _reportSummary = const {};
+  Map<String, dynamic> _monthlySummary = const {};
+  List<Map<String, dynamic>> _reportEntries = const [];
+  bool _showMonthlyReport = false;
   bool _isLoading = false;
 
   @override
@@ -111,9 +115,29 @@ class _DailyActivityManagementScreenState
     if (state == null) return;
     setState(() => _isLoading = true);
     try {
-      final list = await state.teacherService.fetchDailyActivities();
-      if (!mounted || list.isEmpty) {
-        if (mounted) setState(() => _isLoading = false);
+      final monthStr = DateFormat('yyyy-MM').format(_selectedDate);
+      final listFuture = state.teacherService.fetchDailyActivities();
+      final reportFuture = state.teacherService
+          .fetchDailyActivityReport(branchId: state.activeBranchId)
+          .catchError((_) => <String, dynamic>{});
+      final monthlyFuture = state.teacherService
+          .fetchDailyActivityMonthlyReport(
+            month: monthStr,
+            branchId: state.activeBranchId,
+          )
+          .catchError((_) => <String, dynamic>{});
+
+      final list = await listFuture;
+      final reportRes = await reportFuture;
+      final monthlyRes = await monthlyFuture;
+      if (!mounted) return;
+      _reportSummary = (reportRes['summary'] as Map<String, dynamic>?) ?? const {};
+      _monthlySummary = (monthlyRes['summary'] as Map<String, dynamic>?) ?? const {};
+      _reportEntries = ((reportRes['entries'] as List?) ?? const [])
+          .whereType<Map<String, dynamic>>()
+          .toList();
+      if (list.isEmpty) {
+        setState(() => _isLoading = false);
         return;
       }
       final palette = [
@@ -345,21 +369,47 @@ class _DailyActivityManagementScreenState
                   backgroundColor: Color(0xFFE2E8F0),
                 ),
 
-              // 2. Floating Date Selector Pill
+              // 2. Floating Date Selector Pill + Report Toggle
               Transform.translate(
                 offset: Offset(0, -22.h),
                 child: _buildDateSelectorPill(context),
               ),
 
-              // 3. Activity Cards List (7 Cards)
               Padding(
-                padding: EdgeInsets.fromLTRB(14.w, 0, 14.w, 14.h),
-                child: Column(
-                  children: List.generate(_activities.length, (idx) {
-                    return _buildActivityCard(_activities[idx], idx);
-                  }),
+                padding: EdgeInsets.fromLTRB(14.w, 0, 14.w, 10.h),
+                child: Row(
+                  children: [
+                    Expanded(
+                      child: ChoiceChip(
+                        label: const Text('Daily Activities'),
+                        selected: !_showMonthlyReport,
+                        onSelected: (_) => setState(() => _showMonthlyReport = false),
+                      ),
+                    ),
+                    SizedBox(width: 8.w),
+                    Expanded(
+                      child: ChoiceChip(
+                        label: const Text('Daily & Monthly Report'),
+                        selected: _showMonthlyReport,
+                        onSelected: (_) => setState(() => _showMonthlyReport = true),
+                      ),
+                    ),
+                  ],
                 ),
               ),
+
+              // 3. Activity Cards List (7 Cards) OR Monthly Report Summary
+              if (_showMonthlyReport)
+                _buildTeacherMonthlyReportCard()
+              else
+                Padding(
+                  padding: EdgeInsets.fromLTRB(14.w, 0, 14.w, 14.h),
+                  child: Column(
+                    children: List.generate(_activities.length, (idx) {
+                      return _buildActivityCard(_activities[idx], idx);
+                    }),
+                  ),
+                ),
 
               // 4. Bottom 3D School Building Graphic Illustration
               _buildSchoolIllustration(context),
@@ -779,6 +829,96 @@ class _DailyActivityManagementScreenState
             ),
           ],
         ),
+      ),
+    );
+  }
+
+  Widget _buildTeacherMonthlyReportCard() {
+    final monthStr = DateFormat('MMMM yyyy').format(_selectedDate);
+    final mTotal = _monthlySummary['totalActivities'] ?? _activities.length;
+    final mComp = _monthlySummary['completedCount'] ?? _activities.where((a) => a['isCompleted'] == true).length;
+    final dTotal = _reportSummary['total'] ?? _activities.length;
+
+    return Padding(
+      padding: EdgeInsets.fromLTRB(14.w, 0, 14.w, 14.h),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Container(
+            padding: EdgeInsets.all(14.w),
+            decoration: BoxDecoration(
+              color: Colors.white,
+              borderRadius: BorderRadius.circular(18.r),
+              border: Border.all(color: const Color(0xFFE2E8F0)),
+            ),
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Text(
+                  'Monthly Report ($monthStr)',
+                  style: GoogleFonts.inter(fontSize: 14.sp, fontWeight: FontWeight.w800, color: const Color(0xFF0F172A)),
+                ),
+                SizedBox(height: 10.h),
+                Row(
+                  children: [
+                    Expanded(child: _teacherStatBox('Daily Info', '$dTotal', const Color(0xFF1D4ED8))),
+                    SizedBox(width: 8.w),
+                    Expanded(child: _teacherStatBox('Month Total', '$mTotal', const Color(0xFF059669))),
+                    SizedBox(width: 8.w),
+                    Expanded(child: _teacherStatBox('Completed', '$mComp', const Color(0xFFD97706))),
+                  ],
+                ),
+              ],
+            ),
+          ),
+          if (_reportEntries.isNotEmpty) ...[
+            SizedBox(height: 12.h),
+            ..._reportEntries.take(8).map((entry) => Container(
+                  margin: EdgeInsets.only(bottom: 8.h),
+                  padding: EdgeInsets.all(12.w),
+                  decoration: BoxDecoration(
+                    color: Colors.white,
+                    borderRadius: BorderRadius.circular(14.r),
+                    border: Border.all(color: const Color(0xFFE2E8F0)),
+                  ),
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      Text(
+                        '${entry['sourceLabel'] ?? 'Activity'} • ${entry['roleLabel'] ?? 'Students & Staff'}',
+                        style: GoogleFonts.inter(fontSize: 10.5.sp, fontWeight: FontWeight.w800, color: const Color(0xFF1D4ED8)),
+                      ),
+                      SizedBox(height: 3.h),
+                      Text(
+                        (entry['title'] ?? 'Daily Activity').toString(),
+                        style: GoogleFonts.inter(fontSize: 13.sp, fontWeight: FontWeight.w700, color: const Color(0xFF0F172A)),
+                      ),
+                      if ((entry['subtitle'] ?? '').toString().isNotEmpty)
+                        Text(
+                          entry['subtitle'].toString(),
+                          style: GoogleFonts.inter(fontSize: 11.sp, color: const Color(0xFF64748B)),
+                        ),
+                    ],
+                  ),
+                )),
+          ],
+        ],
+      ),
+    );
+  }
+
+  Widget _teacherStatBox(String label, String val, Color color) {
+    return Container(
+      padding: EdgeInsets.all(10.w),
+      decoration: BoxDecoration(
+        color: color.withValues(alpha: 0.08),
+        borderRadius: BorderRadius.circular(12.r),
+      ),
+      child: Column(
+        children: [
+          Text(val, style: GoogleFonts.inter(fontSize: 16.sp, fontWeight: FontWeight.w900, color: color)),
+          Text(label, style: GoogleFonts.inter(fontSize: 10.sp, fontWeight: FontWeight.w600, color: const Color(0xFF475569))),
+        ],
       ),
     );
   }

@@ -239,6 +239,23 @@ void main() {
           headers: {'content-type': 'application/json'},
         );
       }
+      if (path.endsWith('/notifications')) {
+        return http.Response(
+          jsonEncode({
+            'notifications': [
+              {
+                'id': 'NTF-LIVE-1',
+                'title': 'Live Science Fair Notice',
+                'message': 'Science models display at 10 AM.',
+                'category': 'general',
+                'isRead': false,
+              },
+            ],
+          }),
+          200,
+          headers: {'content-type': 'application/json'},
+        );
+      }
       if (path.endsWith('/events/bootstrap')) {
         return http.Response(
           jsonEncode({

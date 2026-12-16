@@ -42,6 +42,20 @@ List<Widget> buildCampusOperationsDrawerItems(AppState state) {
     ),
     PortalDrawerItem(
       state: state,
+      icon: Icons.how_to_reg_rounded,
+      title: 'Staff Admission & Docs',
+      screen: 'staff-admission',
+      matchScreens: const ['staff-admission'],
+    ),
+    PortalDrawerItem(
+      state: state,
+      icon: Icons.payments_rounded,
+      title: 'Staff Salary Calculation',
+      screen: 'staff-salary',
+      matchScreens: const ['staff-salary'],
+    ),
+    PortalDrawerItem(
+      state: state,
       icon: Icons.credit_card_rounded,
       title: 'Card Management',
       screen: 'card-management',
@@ -88,6 +102,20 @@ List<Widget> buildCampusOperationsDrawerItems(AppState state) {
       title: 'Daily Activities',
       screen: 'daily-activities',
       matchScreens: const ['daily-activities'],
+    ),
+    PortalDrawerItem(
+      state: state,
+      icon: Icons.warning_amber_rounded,
+      title: 'Incident / Behaviour',
+      screen: 'incidents',
+      matchScreens: const ['incidents'],
+    ),
+    PortalDrawerItem(
+      state: state,
+      icon: Icons.build_rounded,
+      title: 'Property Maintenance',
+      screen: 'property-maintenance',
+      matchScreens: const ['property-maintenance'],
     ),
     PortalDrawerItem(
       state: state,

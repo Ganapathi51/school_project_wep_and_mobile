@@ -6,6 +6,85 @@ import { parseAdmissionData } from '../utils/helpers.js'
 
 const VALID_BRANCH = (v) => String(v || '').trim()
 
+const VALID_SOUND_PRESETS = new Set([
+  'warm_chime',
+  'school_bell',
+  'crystal_ping',
+  'soft_ding',
+  'ascending_notes',
+  'custom',
+  'silent',
+])
+
+const DEFAULT_SOUND_SETTINGS = {
+  homeworkNotificationsEnabled: true,
+  soundPreset: 'warm_chime',
+  customSoundName: '',
+  customSoundMime: '',
+  customSoundData: '',
+}
+
+function normalizeClassKey(value) {
+  const raw = String(value || '').trim().toLowerCase()
+  if (!raw) return ''
+  const romanMap = {
+    i: '1',
+    ii: '2',
+    iii: '3',
+    iv: '4',
+    v: '5',
+    vi: '6',
+    vii: '7',
+    viii: '8',
+    ix: '9',
+    x: '10',
+    xi: '11',
+    xii: '12',
+  }
+  const match = raw.match(/^(?:standard|std|class|grade)\s*[-:]?\s*([ivx]+|\d+)$/i)
+  if (match) {
+    const token = match[1].toLowerCase()
+    return `grade-${romanMap[token] || token}`
+  }
+  if (/^\d+$/.test(raw)) return `grade-${raw}`
+  return raw.replace(/\s+/g, ' ')
+}
+
+function serializeSoundPreferenceRow(row) {
+  if (!row) return { ...DEFAULT_SOUND_SETTINGS }
+  const preset = VALID_SOUND_PRESETS.has(String(row.sound_preset || ''))
+    ? String(row.sound_preset)
+    : 'warm_chime'
+  return {
+    homeworkNotificationsEnabled: row.homework_notifications_enabled === undefined
+      ? true
+      : Boolean(row.homework_notifications_enabled),
+    soundPreset: preset,
+    customSoundName: String(row.custom_sound_name || ''),
+    customSoundMime: String(row.custom_sound_mime || ''),
+    customSoundData: String(row.custom_sound_data || ''),
+  }
+}
+
+export function resolveUserSoundPrefKey(user) {
+  if (!user) return 'global:default'
+  const idPart = String(user.id || user.email || '').trim()
+  return idPart ? `user:${idPart}` : 'global:default'
+}
+
+export async function resolveSoundSettings(executor, user) {
+  const userKey = resolveUserSoundPrefKey(user)
+  const [rows] = await executor.query(
+    `SELECT pref_key, homework_notifications_enabled, sound_preset, custom_sound_name, custom_sound_mime, custom_sound_data
+     FROM notification_sound_preferences
+     WHERE pref_key IN (?, 'global:default')`,
+    [userKey],
+  )
+  const byKey = Object.fromEntries(rows.map((r) => [r.pref_key, r]))
+  const picked = byKey[userKey] || byKey['global:default'] || null
+  return serializeSoundPreferenceRow(picked)
+}
+
 function formatTimeLabel(value) {
   const date = value ? new Date(value) : new Date()
   if (Number.isNaN(date.getTime())) return 'Just now'
@@ -89,6 +168,16 @@ export async function createNotificationRecord(executor, opts = {}) {
 }
 
 function serializeRow(row) {
+  let payload = null
+  if (row.payload_json) {
+    try {
+      payload = typeof row.payload_json === 'string'
+        ? JSON.parse(row.payload_json)
+        : row.payload_json
+    } catch {
+      payload = null
+    }
+  }
   return {
     id: String(row.id),
     studentId: String(row.student_id || ''),
@@ -100,6 +189,9 @@ function serializeRow(row) {
     type: String(row.type || 'fee'),
     category: String(row.category || 'general'),
     statusTag: String(row.status_tag || ''),
+    payload,
+    soundPreset: payload?.soundPreset ? String(payload.soundPreset) : '',
+    customSoundName: payload?.customSoundName ? String(payload.customSoundName) : '',
     time: formatTimeLabel(row.created_at),
     isRead: Boolean(row.is_read),
     createdAt: row.created_at ? new Date(row.created_at).toISOString() : new Date().toISOString(),
@@ -114,7 +206,7 @@ export async function listNotifications(req, res) {
     const idA = idCandidates[0] || '__none__'
     const idB = idCandidates[1] || idA
     const [rows] = await db.query(
-      `SELECT id, student_id, admission_no, branch_id, role_scope, title, message, type, category, status_tag, is_read, created_at
+      `SELECT id, student_id, admission_no, branch_id, role_scope, title, message, type, category, status_tag, payload_json, is_read, created_at
        FROM notifications
        WHERE role_scope IN ('student', 'parent', 'all')
          AND (
@@ -135,7 +227,7 @@ export async function listNotifications(req, res) {
   let rows
   if (isBranchScoped(req.user)) {
     ;[rows] = await db.query(
-      `SELECT id, student_id, admission_no, branch_id, role_scope, title, message, type, category, status_tag, is_read, created_at
+      `SELECT id, student_id, admission_no, branch_id, role_scope, title, message, type, category, status_tag, payload_json, is_read, created_at
        FROM notifications
        WHERE branch_id IN (?, 'all') ${scopeClause}
        ORDER BY created_at DESC
@@ -144,7 +236,7 @@ export async function listNotifications(req, res) {
     )
   } else if (branchParam && branchParam !== 'all') {
     ;[rows] = await db.query(
-      `SELECT id, student_id, admission_no, branch_id, role_scope, title, message, type, category, status_tag, is_read, created_at
+      `SELECT id, student_id, admission_no, branch_id, role_scope, title, message, type, category, status_tag, payload_json, is_read, created_at
        FROM notifications
        WHERE branch_id IN (?, 'all') ${scopeClause}
        ORDER BY created_at DESC
@@ -153,7 +245,7 @@ export async function listNotifications(req, res) {
     )
   } else {
     ;[rows] = await db.query(
-      `SELECT id, student_id, admission_no, branch_id, role_scope, title, message, type, category, status_tag, is_read, created_at
+      `SELECT id, student_id, admission_no, branch_id, role_scope, title, message, type, category, status_tag, payload_json, is_read, created_at
        FROM notifications
        WHERE 1=1 ${scopeClause}
        ORDER BY created_at DESC
@@ -300,4 +392,237 @@ export async function clearNotifications(req, res) {
   }
 
   return res.json({ ok: true })
+}
+
+export async function getSoundSettings(req, res) {
+  const settings = await resolveSoundSettings(db, req.user)
+  return res.json({ settings })
+}
+
+export async function updateSoundSettings(req, res) {
+  const body = req.body || {}
+  const existing = await resolveSoundSettings(db, req.user)
+
+  const enabled = body.homeworkNotificationsEnabled === undefined
+    ? existing.homeworkNotificationsEnabled
+    : Boolean(body.homeworkNotificationsEnabled)
+
+  const customSoundData = body.customSoundData === undefined
+    ? existing.customSoundData
+    : String(body.customSoundData || '').trim()
+
+  if (customSoundData) {
+    if (customSoundData.length > 2_000_000) {
+      return res.status(400).json({ message: 'Custom audio file is too large (max ~1.4 MB).' })
+    }
+    if (!/^data:(?:audio\/[a-zA-Z0-9.+-]+|application\/ogg);base64,[A-Za-z0-9+/=]+$/i.test(customSoundData)) {
+      return res.status(400).json({ message: 'Custom sound must be a valid base64 audio data URL.' })
+    }
+  }
+
+  let requestedPreset = body.soundPreset === undefined
+    ? existing.soundPreset
+    : String(body.soundPreset || '').trim()
+
+  if (!VALID_SOUND_PRESETS.has(requestedPreset)) {
+    return res.status(400).json({ message: 'Invalid notification sound preset.' })
+  }
+
+  const customSoundName = body.customSoundName === undefined
+    ? existing.customSoundName
+    : String(body.customSoundName || '').trim().slice(0, 255)
+  const customSoundMime = body.customSoundMime === undefined
+    ? existing.customSoundMime
+    : String(body.customSoundMime || '').trim().slice(0, 120)
+
+  if (requestedPreset === 'custom' && !customSoundData && !customSoundName) {
+    requestedPreset = 'warm_chime'
+  }
+
+  const userKey = resolveUserSoundPrefKey(req.user)
+  const userId = String(req.user?.id || req.user?.email || '').slice(0, 80)
+  const role = String(req.user?.role || 'student').slice(0, 32)
+  const branchId = VALID_BRANCH(req.user?.branchId) || '1'
+
+  await db.execute(
+    `INSERT INTO notification_sound_preferences
+      (pref_key, user_id, role, branch_id, homework_notifications_enabled, sound_preset, custom_sound_name, custom_sound_mime, custom_sound_data)
+     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
+     ON DUPLICATE KEY UPDATE
+       user_id = VALUES(user_id),
+       role = VALUES(role),
+       branch_id = VALUES(branch_id),
+       homework_notifications_enabled = VALUES(homework_notifications_enabled),
+       sound_preset = VALUES(sound_preset),
+       custom_sound_name = VALUES(custom_sound_name),
+       custom_sound_mime = VALUES(custom_sound_mime),
+       custom_sound_data = VALUES(custom_sound_data)`,
+    [
+      userKey,
+      userId,
+      role,
+      branchId,
+      enabled ? 1 : 0,
+      requestedPreset,
+      customSoundName,
+      customSoundMime,
+      customSoundData || null,
+    ],
+  )
+
+  const canSetGlobalDefault = [ROLES.SUPER_ADMIN, ROLES.ADMIN, ROLES.TEACHER].includes(req.user?.role)
+  if (body.applyAsDefault === true && canSetGlobalDefault) {
+    await db.execute(
+      `INSERT INTO notification_sound_preferences
+        (pref_key, user_id, role, branch_id, homework_notifications_enabled, sound_preset, custom_sound_name, custom_sound_mime, custom_sound_data)
+       VALUES ('global:default', ?, ?, 'all', ?, ?, ?, ?, ?)
+       ON DUPLICATE KEY UPDATE
+         user_id = VALUES(user_id),
+         role = VALUES(role),
+         homework_notifications_enabled = VALUES(homework_notifications_enabled),
+         sound_preset = VALUES(sound_preset),
+         custom_sound_name = VALUES(custom_sound_name),
+         custom_sound_mime = VALUES(custom_sound_mime),
+         custom_sound_data = VALUES(custom_sound_data)`,
+      [
+        userId,
+        role,
+        enabled ? 1 : 0,
+        requestedPreset,
+        customSoundName,
+        customSoundMime,
+        customSoundData || null,
+      ],
+    )
+  }
+
+  return res.json({
+    settings: {
+      homeworkNotificationsEnabled: enabled,
+      soundPreset: requestedPreset,
+      customSoundName,
+      customSoundMime,
+      customSoundData,
+    },
+  })
+}
+
+export async function dispatchHomeworkAssignedNotifications(executor, assignment, options = {}) {
+  if (!assignment || String(assignment.status || 'Published') === 'Draft' || options.sendNotification === false) {
+    return { studentCount: 0, staffCount: 0, total: 0 }
+  }
+
+  const branchId = VALID_BRANCH(assignment.branchId) || '1'
+  const targetClassRaw = String(assignment.className || '').trim()
+  const targetClassKey = normalizeClassKey(targetClassRaw)
+  const targetSection = String(assignment.section || '').trim().toLowerCase()
+  const subject = String(assignment.subject || 'General').trim()
+  const title = String(assignment.title || 'New Homework').trim()
+  const dueDate = String(assignment.submissionDeadline || assignment.homeworkDate || '').trim()
+  const teacherName = String(assignment.teacherName || 'Teacher').trim()
+  const sectionSuffix = assignment.section ? ` (${assignment.section})` : ''
+
+  const resolvedSound = options.user
+    ? await resolveSoundSettings(executor, options.user)
+    : { ...DEFAULT_SOUND_SETTINGS }
+  const requestedPreset = options.soundPreset && VALID_SOUND_PRESETS.has(String(options.soundPreset))
+    ? String(options.soundPreset)
+    : resolvedSound.soundPreset
+  const customSoundName = options.customSoundName !== undefined
+    ? String(options.customSoundName || '')
+    : resolvedSound.customSoundName
+
+  const notifTitle = `New Homework: ${subject}`
+  const notifMessage = `${title} for ${targetClassRaw}${sectionSuffix} has been assigned by ${teacherName}${dueDate ? `. Due: ${dueDate}.` : '.'}`
+  const payload = {
+    homeworkId: String(assignment.id || ''),
+    title,
+    subject,
+    className: targetClassRaw,
+    section: String(assignment.section || ''),
+    dueDate,
+    teacherName,
+    soundPreset: requestedPreset,
+    customSoundName,
+  }
+
+  const [studentRows] = await executor.query(
+    'SELECT id, admission_no, branch_id, record_data FROM students WHERE branch_id = ?',
+    [branchId],
+  )
+
+  const seenStudentKeys = new Set()
+  const matchedStudents = []
+
+  for (const row of studentRows) {
+    let meta = {}
+    try {
+      meta = parseAdmissionData(row.record_data) || {}
+    } catch {
+      meta = {}
+    }
+    const status = String(meta.status || 'Active').trim()
+    const accountStatus = String(meta.accountStatus || 'Active').trim()
+    if (meta.trashed || status === 'Inactive' || status === 'Deactivated' || accountStatus === 'Deactivated') {
+      continue
+    }
+
+    const stuClassRaw = String(meta.class || meta.className || '').trim()
+    if (!stuClassRaw || normalizeClassKey(stuClassRaw) !== targetClassKey) {
+      continue
+    }
+
+    const stuSection = String(meta.section || '').trim().toLowerCase()
+    if (targetSection && stuSection && stuSection !== targetSection) {
+      continue
+    }
+
+    const sid = String(row.id || '').trim()
+    if (!sid || seenStudentKeys.has(sid)) continue
+    seenStudentKeys.add(sid)
+    matchedStudents.push({
+      studentId: sid,
+      admissionNo: String(row.admission_no || meta.admissionNo || sid).trim(),
+      branchId: String(row.branch_id || branchId),
+    })
+  }
+
+  let studentCount = 0
+  for (const stu of matchedStudents) {
+    await createNotificationRecord(executor, {
+      studentId: stu.studentId,
+      admissionNo: stu.admissionNo,
+      branchId: stu.branchId,
+      roleScope: 'student',
+      title: notifTitle,
+      message: notifMessage,
+      type: 'homework',
+      category: 'homework_assigned',
+      statusTag: 'New Homework',
+      payload,
+    })
+    studentCount++
+  }
+
+  await createNotificationRecord(executor, {
+    studentId: '',
+    admissionNo: '',
+    branchId,
+    roleScope: 'staff',
+    title: notifTitle,
+    message: `${notifMessage} (${studentCount} student${studentCount === 1 ? '' : 's'} notified)`,
+    type: 'homework',
+    category: 'homework_assigned',
+    statusTag: 'Assigned',
+    payload: {
+      ...payload,
+      notifiedStudentCount: studentCount,
+    },
+  })
+
+  return {
+    studentCount,
+    staffCount: 1,
+    total: studentCount + 1,
+  }
 }

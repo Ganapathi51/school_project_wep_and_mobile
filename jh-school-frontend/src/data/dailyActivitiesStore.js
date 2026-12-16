@@ -228,4 +228,36 @@ export function resetAllToDefaults() {
   }))
 }
 
+export async function fetchDailyActivitiesReport(params = {}) {
+  const sp = new URLSearchParams()
+  Object.entries(params).forEach(([k, v]) => {
+    if (v !== undefined && v !== null && v !== '') sp.set(k, String(v))
+  })
+  const qs = sp.toString()
+  const response = await fetch(`/api/daily-activities/report${qs ? `?${qs}` : ''}`, {
+    credentials: 'include',
+  })
+  const data = await parseJsonResponse(response, 'Unable to load Daily Activities Report.')
+  if (!response.ok) {
+    throw new Error(data?.message || 'Unable to load Daily Activities Report.')
+  }
+  return data
+}
+
+export async function fetchDailyActivitiesMonthlyReport(params = {}) {
+  const sp = new URLSearchParams()
+  Object.entries(params).forEach(([k, v]) => {
+    if (v !== undefined && v !== null && v !== '') sp.set(k, String(v))
+  })
+  const qs = sp.toString()
+  const response = await fetch(`/api/daily-activities/monthly-report${qs ? `?${qs}` : ''}`, {
+    credentials: 'include',
+  })
+  const data = await parseJsonResponse(response, 'Unable to load Monthly Activity Report.')
+  if (!response.ok) {
+    throw new Error(data?.message || 'Unable to load Monthly Activity Report.')
+  }
+  return data
+}
+
 export { LS_KEY as DA_LS_KEY }

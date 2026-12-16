@@ -4,6 +4,13 @@ import { asyncRoute, requireAuth, requireRole, requireWriteRole } from '../middl
 
 const router = Router()
 
+router.get(
+  '/students/:id/details',
+  requireAuth,
+  requireRole('super_admin', 'admin', 'teacher', 'arabic_staff', 'student'),
+  asyncRoute(studentsController.getFullDetails),
+)
+
 router.use('/students', requireAuth, requireRole('super_admin', 'admin', 'teacher', 'student'), requireWriteRole('super_admin', 'admin'))
 
 router.get('/students', asyncRoute(studentsController.list))

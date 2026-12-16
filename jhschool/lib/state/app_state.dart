@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:convert';
 import 'package:flutter/material.dart';
 import 'package:shared_preferences/shared_preferences.dart';
@@ -12,6 +13,7 @@ import '../modules/teacher/services/teacher_service.dart';
 import '../modules/teacher/teacher_router.dart';
 import '../services/api_client.dart';
 import '../services/auth_service.dart';
+import '../services/notification_sound_service.dart';
 
 class AppState extends ChangeNotifier {
   late final ApiClient _apiClient;
@@ -29,6 +31,10 @@ class AppState extends ChangeNotifier {
   AuthUser? _authUser;
   String? _authToken;
   final List<NotificationItem> _notifications = List.from(mockNotifications);
+  NotificationSoundSettings _soundSettings = const NotificationSoundSettings();
+  final Set<String> _seenNotificationIds = <String>{};
+  bool _hasSyncedNotificationsOnce = false;
+  Timer? _notificationPollTimer;
 
   AppState({
     ApiClient? apiClient,
@@ -85,10 +91,31 @@ class AppState extends ChangeNotifier {
   }
 
   List<NotificationItem> get notifications => _notifications;
+  NotificationSoundSettings get soundSettings => _soundSettings;
   DailyInspiration get dailyInspiration => _dailyInspiration;
 
   int get unreadNotificationsCount =>
       _notifications.where((n) => !n.isRead).length;
+
+  void startNotificationPolling({Duration interval = const Duration(seconds: 20)}) {
+    _notificationPollTimer?.cancel();
+    _notificationPollTimer = Timer.periodic(interval, (_) {
+      if (_isAuthenticated && hasApiSession) {
+        refreshNotifications();
+      }
+    });
+  }
+
+  void stopNotificationPolling() {
+    _notificationPollTimer?.cancel();
+    _notificationPollTimer = null;
+  }
+
+  @override
+  void dispose() {
+    stopNotificationPolling();
+    super.dispose();
+  }
 
   Institution _institutionByIdOrBranch(String? idOrBranch) {
     if (idOrBranch == null || idOrBranch.isEmpty) return mockInstitutions[0];
@@ -100,6 +127,7 @@ class AppState extends ChangeNotifier {
 
   /// Loads saved user session from local storage on app startup and validates token if present.
   Future<void> loadSession() async {
+    _soundSettings = await NotificationSoundService.instance.loadLocal();
     try {
       final prefs = await SharedPreferences.getInstance();
       final savedToken = prefs.getString('auth_token');
@@ -149,6 +177,7 @@ class AppState extends ChangeNotifier {
           await prefs.setString('user_role', freshUser.role.name);
           await prefs.setString('username', freshUser.displayName);
           notifyListeners();
+          loadNotificationSoundSettings();
           refreshNotifications();
         } on ApiException catch (e) {
           if (e.statusCode == 401 || e.statusCode == 403) {
@@ -296,7 +325,10 @@ class AppState extends ChangeNotifier {
     _currentScreen = _currentRole == UserRole.teacher
         ? 'overview'
         : 'dashboard';
+    _hasSyncedNotificationsOnce = false;
+    _seenNotificationIds.clear();
     notifyListeners();
+    loadNotificationSoundSettings();
     refreshNotifications();
 
     try {
@@ -351,12 +383,15 @@ class AppState extends ChangeNotifier {
       }
     }
 
+    stopNotificationPolling();
     _authToken = null;
     _authUser = null;
     _apiClient.setToken(null);
     _isAuthenticated = false;
     _savedUsername = '';
     _currentScreen = 'login';
+    _hasSyncedNotificationsOnce = false;
+    _seenNotificationIds.clear();
     notifyListeners();
 
     try {
@@ -430,6 +465,79 @@ class AppState extends ChangeNotifier {
     }
   }
 
+  Future<void> loadNotificationSoundSettings() async {
+    final local = await NotificationSoundService.instance.loadLocal();
+    _soundSettings = local;
+    if (!hasApiSession) {
+      notifyListeners();
+      return;
+    }
+    try {
+      final data = await _apiClient.get('/notifications/sound-settings');
+      final raw = data['settings'];
+      if (raw is Map<String, dynamic>) {
+        final serverCfg = NotificationSoundSettings.fromJson(raw);
+        // Preserve native file path if user uploaded from this device when data URI was large.
+        _soundSettings = serverCfg.customSoundPath.isEmpty &&
+                local.customSoundPath.isNotEmpty &&
+                serverCfg.customSoundName == local.customSoundName
+            ? serverCfg.copyWith(customSoundPath: local.customSoundPath)
+            : serverCfg;
+        await NotificationSoundService.instance.saveLocal(_soundSettings);
+        notifyListeners();
+      }
+    } catch (_) {}
+  }
+
+  Future<void> updateNotificationSoundSettings(
+    NotificationSoundSettings next, {
+    bool applyAsDefault = false,
+  }) async {
+    _soundSettings = next;
+    notifyListeners();
+    await NotificationSoundService.instance.saveLocal(next);
+    if (hasApiSession) {
+      try {
+        final body = next.toJson(applyAsDefault: applyAsDefault)
+          ..remove('customSoundPath');
+        final data = await _apiClient.put(
+          '/notifications/sound-settings',
+          body: body,
+        );
+        final raw = data['settings'];
+        if (raw is Map<String, dynamic>) {
+          final merged = NotificationSoundSettings.fromJson(raw).copyWith(
+            customSoundPath: next.customSoundPath,
+          );
+          _soundSettings = merged;
+          await NotificationSoundService.instance.saveLocal(merged);
+          notifyListeners();
+        }
+      } catch (_) {}
+    }
+  }
+
+  Future<NotificationSoundSettings?> pickCustomNotificationSound({
+    bool applyAsDefault = false,
+  }) async {
+    final updated = await NotificationSoundService.instance.pickCustomAudioFile(
+      _soundSettings,
+    );
+    if (updated == null) return null;
+    await updateNotificationSoundSettings(updated, applyAsDefault: applyAsDefault);
+    await testNotificationSound(updated);
+    return updated;
+  }
+
+  Future<void> testNotificationSound([NotificationSoundSettings? preview]) async {
+    final target = preview ?? _soundSettings;
+    await NotificationSoundService.instance.playForNotification(
+      target,
+      overridePreset: target.soundPreset,
+      forcePreview: true,
+    );
+  }
+
   Future<void> refreshNotifications() async {
     if (!hasApiSession) return;
     try {
@@ -437,30 +545,57 @@ class AppState extends ChangeNotifier {
       final items = ((data['notifications'] as List?) ?? const [])
           .whereType<Map<String, dynamic>>()
           .toList();
-      _notifications
-        ..clear()
-        ..addAll(
-          items.map((item) {
-            final rawType = (item['type'] ?? '').toString().toLowerCase();
-            final mappedType = rawType == 'exam' || rawType == 'fee' || rawType == 'meeting' || rawType == 'notice'
-                ? rawType
-                : (rawType.contains('exam')
+      final mappedItems = items.map((item) {
+        final rawType = (item['type'] ?? '').toString().toLowerCase();
+        final mappedType = rawType == 'homework' ||
+                rawType == 'exam' ||
+                rawType == 'fee' ||
+                rawType == 'meeting' ||
+                rawType == 'notice'
+            ? rawType
+            : (rawType.contains('homework')
+                ? 'homework'
+                : rawType.contains('exam')
                     ? 'exam'
                     : rawType.contains('fee') || rawType.contains('pay')
                         ? 'fee'
                         : rawType.contains('meet') || rawType.contains('pta')
                             ? 'meeting'
                             : 'notice');
-            return NotificationItem(
-              id: (item['id'] ?? '').toString(),
-              title: (item['title'] ?? 'School Notification').toString(),
-              message: (item['message'] ?? '').toString(),
-              time: (item['time'] ?? 'Just now').toString(),
-              type: mappedType,
-              isRead: item['isRead'] == true || item['isRead'] == 1,
-            );
-          }),
+        return NotificationItem(
+          id: (item['id'] ?? '').toString(),
+          title: (item['title'] ?? 'School Notification').toString(),
+          message: (item['message'] ?? '').toString(),
+          time: (item['time'] ?? 'Just now').toString(),
+          type: mappedType,
+          category: (item['category'] ?? 'general').toString(),
+          soundPreset: (item['soundPreset'] ?? '').toString(),
+          customSoundName: (item['customSoundName'] ?? '').toString(),
+          isRead: item['isRead'] == true || item['isRead'] == 1,
         );
+      }).toList();
+
+      if (_hasSyncedNotificationsOnce) {
+        final newlyArrivedHomework = mappedItems.where(
+          (n) =>
+              n.type == 'homework' &&
+              !n.isRead &&
+              !_seenNotificationIds.contains(n.id),
+        );
+        if (newlyArrivedHomework.isNotEmpty) {
+          unawaited(
+            NotificationSoundService.instance.playForNotification(_soundSettings),
+          );
+        }
+      }
+      for (final n in mappedItems) {
+        if (n.id.isNotEmpty) _seenNotificationIds.add(n.id);
+      }
+      _hasSyncedNotificationsOnce = true;
+
+      _notifications
+        ..clear()
+        ..addAll(mappedItems);
       notifyListeners();
     } catch (_) {}
   }

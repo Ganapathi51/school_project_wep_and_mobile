@@ -2,9 +2,14 @@ import { useEffect, useMemo, useState, useSyncExternalStore } from 'react'
 import { useNavigate, useOutletContext } from 'react-router-dom'
 import {
   Calendar, CheckCircle2, ChevronLeft, ChevronRight, ClipboardList, Download, Edit, Eye,
-  FileText, Filter, Plus, Search, Trash2, Upload, Users, X, Save, Send,
+  FileText, Filter, Plus, Search, Trash2, Upload, Users, X, Save, Send, BellRing, Volume2,
 } from 'lucide-react'
 import { cn } from '../../../lib/utils'
+import {
+  NOTIFICATION_SOUND_PRESETS,
+  getCachedSoundSettings,
+  playNotificationSound,
+} from '../../../lib/notificationSound'
 import {
   homeworkBranches, homeworkAcademicYears, homeworkClasses, homeworkSections,
   homeworkSubjectsByClass, getSubjectsForClass, getBranchName,
@@ -35,6 +40,7 @@ const emptyForm = () => ({
   teacherId: '', teacherName: '', title: '', homeworkDate: todayISO(), submissionDeadline: '',
   description: '', homeworkType: 'Written Work', attachment: null, maxMarks: '',
   allowFileSubmission: false, allowTextSubmission: false, status: 'Draft',
+  notifyStudents: true, notificationSound: getCachedSoundSettings().soundPreset || 'warm_chime',
 })
 
 export function DailyHomeworkBoard() {
@@ -69,6 +75,7 @@ export function DailyHomeworkBoard() {
   const [subsHw, setSubsHw] = useState(null)
   const [form, setForm] = useState(emptyForm())
   const [errors, setErrors] = useState({})
+  const [savingForm, setSavingForm] = useState(false)
 
   const teachersForBranch = useMemo(() => {
     if (!form.branchId || form.branchId === 'all') return liveTeachers
@@ -133,6 +140,8 @@ export function DailyHomeworkBoard() {
       homeworkDate: hw.homeworkDate, submissionDeadline: hw.submissionDeadline, description: hw.description,
       homeworkType: hw.homeworkType, attachment: hw.attachment, maxMarks: hw.maxMarks ?? '',
       allowFileSubmission: !!hw.allowFileSubmission, allowTextSubmission: !!hw.allowTextSubmission, status: hw.status,
+      notifyStudents: hw.notifyStudents !== false,
+      notificationSound: hw.notificationSound || getCachedSoundSettings().soundPreset || 'warm_chime',
     })
     setErrors({}); setShowForm(true)
   }
@@ -152,18 +161,42 @@ export function DailyHomeworkBoard() {
     setErrors(e); return Object.keys(e).length === 0
   }
 
-  const saveForm = (publishState) => {
-    if (!validate()) return
+  const saveForm = async (publishState) => {
+    if (!validate() || savingForm) return
     const teacher = liveTeachers.find((t) => String(t.id) === String(form.teacherId))
+    const soundCfg = getCachedSoundSettings()
     const payload = {
       ...form,
       teacherName: teacher ? teacher.name : form.teacherName,
       maxMarks: form.maxMarks === '' ? null : Number(form.maxMarks),
       status: publishState,
+      notifyStudents: publishState !== 'Draft' && form.notifyStudents !== false,
+      notificationSound: form.notificationSound || soundCfg.soundPreset || 'warm_chime',
+      customSoundName: (form.notificationSound || soundCfg.soundPreset) === 'custom' ? (soundCfg.customSoundName || '') : '',
     }
-    if (editing) updateAssignment(editing.id, payload)
-    else addAssignment({ id: nextHomeworkId(), ...payload })
-    setShowForm(false)
+    setSavingForm(true)
+    try {
+      const result = editing
+        ? await updateAssignment(editing.id, payload)
+        : await addAssignment({ id: nextHomeworkId(), ...payload })
+      setShowForm(false)
+      if (publishState === 'Draft') {
+        showToast('Homework saved as draft')
+      } else if (payload.notifyStudents) {
+        const studentCount = Number(result?.studentNotificationsSent || 0)
+        showToast(
+          studentCount > 0
+            ? `Homework published & ${studentCount} student notification(s) sent`
+            : 'Homework published & notification dispatched',
+        )
+      } else {
+        showToast('Homework published successfully')
+      }
+    } catch (err) {
+      showToast(err?.message || 'Unable to save homework')
+    } finally {
+      setSavingForm(false)
+    }
   }
 
   const onTeacherChange = (id) => {
@@ -181,7 +214,19 @@ export function DailyHomeworkBoard() {
     e.target.value = ''
   }
 
-  const handleDelete = () => { if (deleteHw) { deleteAssignment(deleteHw.id); setDeleteHw(null); if (viewHw?.id === deleteHw.id) setViewHw(null); if (subsHw?.id === deleteHw.id) setSubsHw(null) } }
+  const handleDelete = async () => {
+    if (!deleteHw) return
+    const deletingId = deleteHw.id
+    try {
+      await deleteAssignment(deletingId)
+      setDeleteHw(null)
+      if (viewHw?.id === deletingId) setViewHw(null)
+      if (subsHw?.id === deletingId) setSubsHw(null)
+      showToast('Homework deleted')
+    } catch (err) {
+      showToast(err?.message || 'Unable to delete homework')
+    }
+  }
 
   const applyFilters = () => { setApplied({ ...f }); setPage(1) }
   const resetFilters = () => { const r = { branchId: '', academicYear: '', className: '', section: '', subject: '', teacherId: '', homeworkDate: '', submissionDeadline: '', status: '' }; setF(r); setApplied(r); setSearch(''); setPage(1) }
@@ -364,12 +409,44 @@ export function DailyHomeworkBoard() {
                 <label className="flex items-center gap-2 pb-2"><input type="checkbox" checked={form.allowTextSubmission} onChange={(e)=>setForm(p=>({...p,allowTextSubmission:e.target.checked}))} /><span>Allow Text Submission</span></label>
                 <Field label="Homework Status"><select value={form.status} onChange={(e)=>setForm(p=>({...p,status:e.target.value}))} className={inp(false)}><option value="Draft">Draft</option><option value="Published">Publish</option></select></Field>
               </div>
+              <div className="mt-3 grid grid-cols-1 sm:grid-cols-2 gap-3 rounded-xl border border-emerald-200 bg-emerald-50/50 p-3 items-center">
+                <label className="flex items-center gap-2 font-semibold text-emerald-950 cursor-pointer">
+                  <input
+                    type="checkbox"
+                    checked={form.notifyStudents !== false}
+                    onChange={(e) => setForm((p) => ({ ...p, notifyStudents: e.target.checked }))}
+                  />
+                  <BellRing className="h-3.5 w-3.5 text-emerald-700 shrink-0" />
+                  <span>Send notification when homework is assigned</span>
+                </label>
+                <div className="flex items-center gap-2">
+                  <select
+                    value={form.notificationSound || 'warm_chime'}
+                    onChange={(e) => setForm((p) => ({ ...p, notificationSound: e.target.value }))}
+                    className={inp(false)}
+                    disabled={form.notifyStudents === false}
+                  >
+                    {NOTIFICATION_SOUND_PRESETS.map((preset) => (
+                      <option key={preset.id} value={preset.id}>{preset.label}</option>
+                    ))}
+                  </select>
+                  <button
+                    type="button"
+                    onClick={() => playNotificationSound(getCachedSoundSettings(), form.notificationSound || 'warm_chime')}
+                    className="inline-flex shrink-0 items-center gap-1 rounded-lg border border-emerald-700 bg-white px-2.5 py-2 text-[11px] font-semibold text-emerald-800 hover:bg-emerald-50"
+                    title="Preview notification sound"
+                  >
+                    <Volume2 className="h-3.5 w-3.5" />
+                    Test
+                  </button>
+                </div>
+              </div>
             </Section>
           </div>
           <div className="flex flex-wrap items-center justify-end gap-2 pt-4 border-t border-slate-100 mt-4">
             <button onClick={()=>setShowForm(false)} className="rounded-xl border border-slate-200 px-4 py-2 text-xs font-semibold text-slate-700 hover:bg-slate-50">Cancel</button>
-            <button onClick={()=>saveForm('Draft')} className="inline-flex items-center gap-1.5 rounded-xl border border-emerald-700 text-emerald-800 px-4 py-2 text-xs font-semibold hover:bg-emerald-50"><Save className="h-3.5 w-3.5"/>Save as Draft</button>
-            <button onClick={()=>saveForm('Published')} className="inline-flex items-center gap-1.5 rounded-xl bg-emerald-800 text-white px-4 py-2 text-xs font-semibold hover:bg-emerald-900"><Send className="h-3.5 w-3.5"/>Publish Homework</button>
+            <button disabled={savingForm} onClick={()=>saveForm('Draft')} className="inline-flex items-center gap-1.5 rounded-xl border border-emerald-700 text-emerald-800 px-4 py-2 text-xs font-semibold hover:bg-emerald-50 disabled:opacity-60"><Save className="h-3.5 w-3.5"/>Save as Draft</button>
+            <button disabled={savingForm} onClick={()=>saveForm('Published')} className="inline-flex items-center gap-1.5 rounded-xl bg-emerald-800 text-white px-4 py-2 text-xs font-semibold hover:bg-emerald-900 disabled:opacity-60"><Send className="h-3.5 w-3.5"/>{savingForm ? 'Publishing...' : 'Publish Homework'}</button>
           </div>
         </Modal>
       )}

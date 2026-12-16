@@ -59,6 +59,7 @@ class _HomeworkManagementScreenState extends State<HomeworkManagementScreen> {
   final TextEditingController _descriptionController = TextEditingController();
   DateTime _dueDate = DateTime(2026, 10, 7);
   String? _attachedFile;
+  bool _notifyOnAssign = true;
 
   // Search & Filter State
   final TextEditingController _searchController = TextEditingController();
@@ -554,6 +555,7 @@ class _HomeworkManagementScreenState extends State<HomeworkManagementScreen> {
     );
 
     final state = widget.state;
+    int notifiedStudents = 0;
     if (state != null && state.hasApiSession) {
       setState(() => _isSaving = true);
       try {
@@ -565,10 +567,15 @@ class _HomeworkManagementScreenState extends State<HomeworkManagementScreen> {
           description: desc,
           branchId: state.activeBranchId,
           attachmentName: _attachedFile,
+          notifyStudents: _notifyOnAssign,
+          notificationSound: state.soundSettings.soundPreset,
+          customSoundName: state.soundSettings.customSoundName,
         );
+        notifiedStudents = (created['_studentNotificationsSent'] as num?)?.toInt() ?? 0;
         if (created.isNotEmpty) {
           newHw = _mapApiAssignment(created);
         }
+        state.refreshNotifications();
       } catch (e) {
         if (!mounted) return;
         setState(() => _isSaving = false);
@@ -593,10 +600,19 @@ class _HomeworkManagementScreenState extends State<HomeworkManagementScreen> {
       _activeTab = HomeworkTab.list;
     });
 
+    if (_notifyOnAssign && state != null) {
+      state.testNotificationSound();
+    }
     HapticFeedback.mediumImpact();
     ScaffoldMessenger.of(context).showSnackBar(
       SnackBar(
-        content: Text('Homework assigned to ${newHw.className} successfully!'),
+        content: Text(
+          _notifyOnAssign
+              ? (notifiedStudents > 0
+                  ? 'Homework assigned to ${newHw.className}! Notification sent to $notifiedStudents student(s).'
+                  : 'Homework assigned to ${newHw.className} with notification!')
+              : 'Homework assigned to ${newHw.className} successfully!',
+        ),
         behavior: SnackBarBehavior.floating,
         backgroundColor: const Color(0xFF16A34A),
       ),
@@ -1845,7 +1861,99 @@ class _HomeworkManagementScreenState extends State<HomeworkManagementScreen> {
                   ],
                 ),
 
-                SizedBox(height: 20.h),
+                SizedBox(height: 16.h),
+
+                // Notification & Custom Sound Controls
+                Container(
+                  padding: EdgeInsets.symmetric(horizontal: 12.w, vertical: 10.h),
+                  decoration: BoxDecoration(
+                    color: const Color(0xFFF0F9FF),
+                    borderRadius: BorderRadius.circular(14.r),
+                    border: Border.all(color: const Color(0xFFBAE6FD)),
+                  ),
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      Row(
+                        children: [
+                          Icon(
+                            Icons.notifications_active_rounded,
+                            color: const Color(0xFF0369A1),
+                            size: 18.sp,
+                          ),
+                          SizedBox(width: 8.w),
+                          Expanded(
+                            child: Text(
+                              'Send Notification on Assign',
+                              style: GoogleFonts.inter(
+                                fontSize: 13.sp,
+                                fontWeight: FontWeight.w700,
+                                color: const Color(0xFF0F172A),
+                              ),
+                            ),
+                          ),
+                          Switch.adaptive(
+                            value: _notifyOnAssign,
+                            activeTrackColor: const Color(0xFF1D4ED8),
+                            onChanged: (val) => setState(() => _notifyOnAssign = val),
+                          ),
+                        ],
+                      ),
+                      if (_notifyOnAssign && widget.state != null) ...[
+                        SizedBox(height: 6.h),
+                        Row(
+                          children: [
+                            Icon(
+                              Icons.music_note_rounded,
+                              color: const Color(0xFF1D4ED8),
+                              size: 16.sp,
+                            ),
+                            SizedBox(width: 6.w),
+                            Expanded(
+                              child: ListenableBuilder(
+                                listenable: widget.state!,
+                                builder: (_, _) => Text(
+                                  'Alert Sound: ${widget.state!.soundSettings.displayLabel}',
+                                  maxLines: 1,
+                                  overflow: TextOverflow.ellipsis,
+                                  style: GoogleFonts.inter(
+                                    fontSize: 11.5.sp,
+                                    fontWeight: FontWeight.w600,
+                                    color: const Color(0xFF334155),
+                                  ),
+                                ),
+                              ),
+                            ),
+                            TextButton(
+                              onPressed: () => widget.state!.testNotificationSound(),
+                              style: TextButton.styleFrom(
+                                padding: EdgeInsets.symmetric(horizontal: 8.w, vertical: 2.h),
+                                minimumSize: Size.zero,
+                                tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+                              ),
+                              child: Text('Test', style: GoogleFonts.inter(fontSize: 11.5.sp, fontWeight: FontWeight.w700)),
+                            ),
+                            TextButton(
+                              onPressed: () => showNotificationSoundPickerSheet(
+                                context,
+                                widget.state!,
+                                allowGlobalDefaultOption: true,
+                              ),
+                              style: TextButton.styleFrom(
+                                padding: EdgeInsets.symmetric(horizontal: 8.w, vertical: 2.h),
+                                minimumSize: Size.zero,
+                                tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+                              ),
+                              child: Text('Customize', style: GoogleFonts.inter(fontSize: 11.5.sp, fontWeight: FontWeight.w700)),
+                            ),
+                          ],
+                        ),
+                      ],
+                    ],
+                  ),
+                ),
+
+                SizedBox(height: 16.h),
 
                 // Big Royal Blue Action Button: Assign Homework
                 Container(

@@ -19,7 +19,10 @@ import { AdminEmployee } from './pages/admin/AdminEmployee'
 import { AdminEmployeeDepartments } from './pages/admin/AdminEmployeeDepartments'
 import { AdminEmployeeDesignations } from './pages/admin/AdminEmployeeDesignations'
 import { AdminEmployeeAdd } from './pages/admin/AdminEmployeeAdd'
+import { AdminStaffAdmission } from './pages/admin/AdminStaffAdmission'
+import { AdminStaffSalary } from './pages/admin/AdminStaffSalary'
 import { AdminEmployeeDeactivate } from './pages/admin/AdminEmployeeDeactivate'
+import { AdminStaffDuties } from './pages/admin/AdminStaffDuties'
 import { AdminCardTemplates } from './pages/admin/AdminCardTemplates'
 import { AdminStudentIdCards } from './pages/admin/AdminStudentIdCards'
 import { AdminEmployeeIdCards } from './pages/admin/AdminEmployeeIdCards'
@@ -61,6 +64,8 @@ import { QrVanStudentReportsByDate } from './pages/admin/qr-attendance/QrVanStud
 import { EventType } from './pages/admin/events/EventType'
 import { Events } from './pages/admin/events/Events'
 import { Activities } from './pages/admin/daily-activities/Activities'
+import { AdminIncidents } from './pages/admin/AdminIncidents'
+import { AdminPropertyMaintenance } from './pages/admin/AdminPropertyMaintenance'
 import { ActivityReport } from './pages/admin/daily-activities/ActivityReport'
 import { ActivityMonthlyReport } from './pages/admin/daily-activities/ActivityMonthlyReport'
 import { DailyActivitiesSettings } from './pages/admin/daily-activities/DailyActivitiesSettings'
@@ -115,6 +120,9 @@ export default function App() {
         <Route path="employee/departments" element={<AdminEmployeeDepartments />} />
         <Route path="employee/designations" element={<AdminEmployeeDesignations />} />
         <Route path="employee/add" element={<AdminEmployeeAdd />} />
+        <Route path="employee/admission" element={<AdminStaffAdmission />} />
+        <Route path="employee/salary" element={<AdminStaffSalary />} />
+        <Route path="employee/duties" element={<AdminStaffDuties />} />
         <Route path="employee/deactivate" element={<AdminEmployeeDeactivate />} />
         <Route path="cards" element={<AdminCardTemplates />} />
         <Route path="cards/students" element={<AdminStudentIdCards />} />
@@ -172,6 +180,8 @@ export default function App() {
         <Route path="daily-activities/activity-report" element={<ActivityReport />} />
         <Route path="daily-activities/monthly-report" element={<ActivityMonthlyReport />} />
         <Route path="daily-activities/settings" element={<DailyActivitiesSettings />} />
+        <Route path="incidents" element={<AdminIncidents />} />
+        <Route path="property-maintenance" element={<AdminPropertyMaintenance />} />
         <Route path="transport" element={<AdminTransport />} />
         <Route path="transport/route-master" element={<RouteMaster />} />
         <Route path="transport/vehicle-master" element={<VehicleMaster />} />

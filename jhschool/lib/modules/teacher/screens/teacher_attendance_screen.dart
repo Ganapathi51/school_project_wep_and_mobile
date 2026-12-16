@@ -5,6 +5,7 @@ import 'package:google_fonts/google_fonts.dart';
 import 'package:intl/intl.dart';
 import 'package:jhschool/state/app_state.dart';
 import 'package:jhschool/widgets/notification_sheet.dart';
+import 'package:jhschool/widgets/student_details_popup.dart';
 
 class StudentAttendanceItem {
   final String id;
@@ -1041,16 +1042,61 @@ class _TeacherAttendanceScreenState extends State<TeacherAttendanceScreen> {
 
           SizedBox(width: 10.w),
 
-          // Name
+          // Name (tap to view role-scoped student details popup)
           Expanded(
-            child: Text(
-              student.name,
-              maxLines: 1,
-              overflow: TextOverflow.ellipsis,
-              style: GoogleFonts.inter(
-                fontSize: 13.5.sp,
-                fontWeight: FontWeight.w800,
-                color: const Color(0xFF0F172A),
+            child: InkWell(
+              borderRadius: BorderRadius.circular(8.r),
+              onTap: () {
+                HapticFeedback.lightImpact();
+                final st = widget.state;
+                showStudentDetailsPopup(
+                  context,
+                  initialName: student.name,
+                  initialSubtitle: 'Roll: ${student.rollNo} • $_selectedClass',
+                  loadDetails: () async {
+                    if (st != null && st.hasApiSession) {
+                      return st.teacherService.fetchStudentFullDetails(student.id);
+                    }
+                    return {
+                      'viewerRole': 'teacher',
+                      'visibility': {
+                        'profile': true,
+                        'guardians': true,
+                        'academics': true,
+                        'attendance': true,
+                        'fees': false,
+                        'documents': false,
+                      },
+                      'student': {
+                        'id': student.id,
+                        'name': student.name,
+                        'rollNo': student.rollNo,
+                        'class': _selectedClass,
+                        'status': 'Active',
+                      },
+                      'sections': {
+                        'academics': {
+                          'academicYear': '2026-2027',
+                          'className': _selectedClass,
+                          'rollNo': student.rollNo,
+                        },
+                      },
+                    };
+                  },
+                );
+              },
+              child: Padding(
+                padding: EdgeInsets.symmetric(vertical: 4.h),
+                child: Text(
+                  student.name,
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                  style: GoogleFonts.inter(
+                    fontSize: 13.5.sp,
+                    fontWeight: FontWeight.w800,
+                    color: const Color(0xFF0F172A),
+                  ),
+                ),
               ),
             ),
           ),

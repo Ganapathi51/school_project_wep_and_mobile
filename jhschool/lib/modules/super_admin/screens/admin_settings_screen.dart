@@ -5,6 +5,7 @@ import 'package:google_fonts/google_fonts.dart';
 import 'package:jhschool/models/models.dart';
 import 'package:jhschool/state/app_state.dart';
 import 'package:jhschool/widgets/bouncy_touch_card.dart';
+import 'package:jhschool/widgets/notification_sheet.dart';
 
 class AdminSettingsScreen extends StatefulWidget {
   final AppState state;
@@ -25,6 +26,7 @@ class _AdminSettingsScreenState extends State<AdminSettingsScreen> {
   bool _smsAlerts = true;
   bool _biometricLogin = false;
   bool _autoBackup = true;
+  bool _staffDutiesEnabled = true;
   String _academicSession = '2026 – 2027';
   String _workingHours = '08:30 AM – 03:30 PM';
 
@@ -38,11 +40,17 @@ class _AdminSettingsScreenState extends State<AdminSettingsScreen> {
     if (!widget.state.hasApiSession || !widget.state.isSuperAdmin) return;
     try {
       final boot = await widget.state.adminService.fetchSettingsBootstrap();
+      final dutiesBoot = await widget.state.adminService
+          .fetchStaffDutiesBootstrap()
+          .catchError((_) => <String, dynamic>{});
       if (!mounted) return;
       final col = (boot['collections'] as Map<String, dynamic>?) ?? boot;
       final sessions = (col['sessions'] as List?) ?? const [];
       final global = (col['globalSettings'] as Map<String, dynamic>?) ?? const {};
       setState(() {
+        if (dutiesBoot.containsKey('enabled')) {
+          _staffDutiesEnabled = dutiesBoot['enabled'] != false;
+        }
         if (sessions.isNotEmpty) {
           final first = sessions.first;
           if (first is Map && (first['name'] ?? '').toString().isNotEmpty) {
@@ -131,12 +139,43 @@ class _AdminSettingsScreenState extends State<AdminSettingsScreen> {
         _cardGroup([
           _switchTile(Icons.notifications_active_rounded, 'Push Notifications', 'Receive instant attendance and fee updates', _pushNotifications, (v) => setState(() => _pushNotifications = v)),
           _divider(),
+          ListenableBuilder(
+            listenable: widget.state,
+            builder: (_, _) => _tile(
+              Icons.music_note_rounded,
+              'Homework Notification Sound',
+              'Active: ${widget.state.soundSettings.displayLabel}',
+              onTap: () => showNotificationSoundPickerSheet(
+                context,
+                widget.state,
+                allowGlobalDefaultOption: true,
+              ),
+            ),
+          ),
+          _divider(),
           _switchTile(Icons.sms_rounded, 'SMS Parent Alerts', 'Send automated absence notices to parents', _smsAlerts, (v) => setState(() => _smsAlerts = v)),
         ]),
 
         SizedBox(height: 18.h),
         _sectionLabel('SECURITY & STORAGE'),
         _cardGroup([
+          if (widget.state.isSuperAdmin) ...[
+            _switchTile(
+              Icons.task_alt_rounded,
+              'Staff Duties Feature',
+              'Allow manual assignment of staff duties & tasks',
+              _staffDutiesEnabled,
+              (v) async {
+                setState(() => _staffDutiesEnabled = v);
+                if (widget.state.hasApiSession) {
+                  try {
+                    await widget.state.adminService.setStaffDutiesEnabled(v);
+                  } catch (_) {}
+                }
+              },
+            ),
+            _divider(),
+          ],
           _switchTile(Icons.fingerprint_rounded, 'Biometric Sign-in', 'Require fingerprint/Face ID for admin actions', _biometricLogin, (v) => setState(() => _biometricLogin = v)),
           _divider(),
           _switchTile(Icons.cloud_sync_rounded, 'Daily Cloud Backup', 'Automatically backup student and attendance records', _autoBackup, (v) => setState(() => _autoBackup = v)),

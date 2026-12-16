@@ -229,6 +229,10 @@ class AdminService {
     return raw.whereType<Map<String, dynamic>>().map(_studentFromJson).toList();
   }
 
+  Future<Map<String, dynamic>> fetchStudentFullDetails(String studentId) async {
+    return _client.get('/students/${Uri.encodeComponent(studentId)}/details');
+  }
+
   Future<AdminStudentItem> createStudent(
     AdminStudentItem student, {
     required String branchId,
@@ -543,6 +547,40 @@ class AdminService {
     return _client.get('/daily-activities/bootstrap');
   }
 
+  Future<Map<String, dynamic>> fetchDailyActivityReport({
+    String? date,
+    String? branchId,
+    String? roleFilter,
+    String? source,
+  }) async {
+    return _client.get(
+      '/daily-activities/report',
+      query: {
+        if (date != null && date.isNotEmpty) 'date': date,
+        if (branchId != null && branchId.isNotEmpty) 'branchId': branchId,
+        if (roleFilter != null && roleFilter.isNotEmpty) 'roleFilter': roleFilter,
+        if (source != null && source.isNotEmpty) 'source': source,
+      },
+    );
+  }
+
+  Future<Map<String, dynamic>> fetchDailyActivityMonthlyReport({
+    String? month,
+    String? branchId,
+    String? roleFilter,
+    String? source,
+  }) async {
+    return _client.get(
+      '/daily-activities/monthly-report',
+      query: {
+        if (month != null && month.isNotEmpty) 'month': month,
+        if (branchId != null && branchId.isNotEmpty) 'branchId': branchId,
+        if (roleFilter != null && roleFilter.isNotEmpty) 'roleFilter': roleFilter,
+        if (source != null && source.isNotEmpty) 'source': source,
+      },
+    );
+  }
+
   Future<Map<String, dynamic>> fetchTransportBootstrap() async {
     return _client.get('/transport/bootstrap');
   }
@@ -613,5 +651,100 @@ class AdminService {
 
   Future<Map<String, dynamic>> fetchSettingsBootstrap() async {
     return _client.get('/settings/bootstrap');
+  }
+
+  Future<Map<String, dynamic>> fetchStaffDutiesBootstrap({String branchId = 'all'}) async {
+    return _client.get('/staff-duties/bootstrap', query: {'branchId': branchId});
+  }
+
+  Future<Map<String, dynamic>> setStaffDutiesEnabled(bool enabled) async {
+    return _client.put('/staff-duties/feature', body: {'enabled': enabled});
+  }
+
+  Future<Map<String, dynamic>> createStaffDuty(Map<String, dynamic> payload) async {
+    return _client.post('/staff-duties', body: payload);
+  }
+
+  Future<Map<String, dynamic>> updateStaffDuty(String id, Map<String, dynamic> payload) async {
+    return _client.put('/staff-duties/${Uri.encodeComponent(id)}', body: payload);
+  }
+
+  Future<void> deleteStaffDuty(String id) async {
+    await _client.delete('/staff-duties/${Uri.encodeComponent(id)}');
+  }
+
+  Future<Map<String, dynamic>> fetchIncidentsBootstrap({String branchId = 'all'}) async {
+    return _client.get('/incidents/bootstrap', query: {'branch': branchId});
+  }
+
+  Future<Map<String, dynamic>> createIncident(Map<String, dynamic> payload) async {
+    return _client.post('/incidents', body: payload);
+  }
+
+  Future<Map<String, dynamic>> reviewIncident(String id, Map<String, dynamic> payload) async {
+    return _client.post('/incidents/${Uri.encodeComponent(id)}/review', body: payload);
+  }
+
+  Future<void> deleteIncident(String id) async {
+    await _client.delete('/incidents/${Uri.encodeComponent(id)}');
+  }
+
+  Future<Map<String, dynamic>> fetchPropertyMaintenanceBootstrap({String branchId = 'all'}) async {
+    return _client.get('/property-maintenance/bootstrap', query: {'branch': branchId});
+  }
+
+  Future<Map<String, dynamic>> createPropertyMaintenance(Map<String, dynamic> payload) async {
+    return _client.post('/property-maintenance', body: payload);
+  }
+
+  Future<Map<String, dynamic>> updatePropertyMaintenance(String id, Map<String, dynamic> payload) async {
+    return _client.put('/property-maintenance/${Uri.encodeComponent(id)}', body: payload);
+  }
+
+  Future<void> deletePropertyMaintenance(String id) async {
+    await _client.delete('/property-maintenance/${Uri.encodeComponent(id)}');
+  }
+
+  Future<Map<String, dynamic>> fetchStaffAdmissionsBootstrap({String branchId = 'all'}) async {
+    return _client.get('/staff-admissions/bootstrap', query: {'branch': branchId});
+  }
+
+  Future<Map<String, dynamic>> createStaffAdmission(Map<String, dynamic> payload) async {
+    return _client.post('/staff-admissions', body: payload);
+  }
+
+  Future<Map<String, dynamic>> updateStaffAdmission(String id, Map<String, dynamic> payload) async {
+    return _client.put('/staff-admissions/${Uri.encodeComponent(id)}', body: payload);
+  }
+
+  Future<Map<String, dynamic>> reviewStaffAdmission(String id, Map<String, dynamic> payload) async {
+    return _client.post('/staff-admissions/${Uri.encodeComponent(id)}/review', body: payload);
+  }
+
+  Future<void> deleteStaffAdmission(String id) async {
+    await _client.delete('/staff-admissions/${Uri.encodeComponent(id)}');
+  }
+
+  Future<Map<String, dynamic>> fetchSalaryBootstrap({String branchId = 'all', String? month}) async {
+    return _client.get('/salary/bootstrap', query: {
+      'branch': branchId,
+      if (month != null && month.isNotEmpty) 'month': month,
+    });
+  }
+
+  Future<Map<String, dynamic>> upsertSalaryStructure(String employeeId, Map<String, dynamic> payload) async {
+    return _client.put('/salary/structures/${Uri.encodeComponent(employeeId)}', body: payload);
+  }
+
+  Future<Map<String, dynamic>> generateMonthlyPayroll(Map<String, dynamic> payload) async {
+    return _client.post('/salary/generate', body: payload);
+  }
+
+  Future<Map<String, dynamic>> updatePayslip(String id, Map<String, dynamic> payload) async {
+    return _client.put('/salary/payslips/${Uri.encodeComponent(id)}', body: payload);
+  }
+
+  Future<void> deletePayslip(String id) async {
+    await _client.delete('/salary/payslips/${Uri.encodeComponent(id)}');
   }
 }

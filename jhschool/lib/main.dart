@@ -46,26 +46,52 @@ class JHSchoolApp extends StatefulWidget {
   State<JHSchoolApp> createState() => _JHSchoolAppState();
 }
 
-class _JHSchoolAppState extends State<JHSchoolApp> {
+class _JHSchoolAppState extends State<JHSchoolApp> with WidgetsBindingObserver {
   late final AppState _appState;
   final GlobalKey<NavigatorState> _navigatorKey = GlobalKey<NavigatorState>();
+  bool _pollingActive = false;
 
   @override
   void initState() {
     super.initState();
+    WidgetsBinding.instance.addObserver(this);
     _appState = widget.appState ?? AppState();
     _appState.addListener(_onStateChanged);
     if (widget.appState == null) {
       _appState.loadSession();
     }
+    _syncPolling();
+  }
+
+  void _syncPolling() {
+    final shouldPoll = _appState.isAuthenticated && _appState.hasApiSession;
+    if (shouldPoll && !_pollingActive) {
+      _pollingActive = true;
+      _appState.startNotificationPolling();
+    } else if (!shouldPoll && _pollingActive) {
+      _pollingActive = false;
+      _appState.stopNotificationPolling();
+    }
   }
 
   void _onStateChanged() {
+    _syncPolling();
     if (mounted) setState(() {});
   }
 
   @override
+  void didChangeAppLifecycleState(AppLifecycleState state) {
+    if (state == AppLifecycleState.resumed &&
+        _appState.isAuthenticated &&
+        _appState.hasApiSession) {
+      _appState.refreshNotifications();
+    }
+  }
+
+  @override
   void dispose() {
+    WidgetsBinding.instance.removeObserver(this);
+    _appState.stopNotificationPolling();
     _appState.removeListener(_onStateChanged);
     super.dispose();
   }

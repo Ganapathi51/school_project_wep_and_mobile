@@ -395,6 +395,44 @@ export async function createTables() {
   `)
 
   await db.query(`
+    CREATE TABLE IF NOT EXISTS staff_duties (
+      id VARCHAR(80) NOT NULL PRIMARY KEY,
+      branch_id VARCHAR(32) NOT NULL DEFAULT '1',
+      employee_id VARCHAR(80) NOT NULL DEFAULT '',
+      employee_name VARCHAR(160) NOT NULL DEFAULT '',
+      title VARCHAR(200) NOT NULL,
+      duty_type VARCHAR(80) NOT NULL DEFAULT 'General Duty',
+      description TEXT NULL,
+      priority VARCHAR(24) NOT NULL DEFAULT 'Medium',
+      due_date VARCHAR(24) NOT NULL DEFAULT '',
+      time_slot VARCHAR(64) NOT NULL DEFAULT '',
+      status VARCHAR(32) NOT NULL DEFAULT 'Pending',
+      remarks TEXT NULL,
+      assigned_by VARCHAR(160) NOT NULL DEFAULT '',
+      assigned_by_role VARCHAR(32) NOT NULL DEFAULT 'super_admin',
+      created_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP,
+      updated_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
+      INDEX staff_duties_branch_idx (branch_id, status, due_date),
+      INDEX staff_duties_emp_idx (employee_id)
+    ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci
+  `)
+
+  await db.query(`
+    CREATE TABLE IF NOT EXISTS notification_sound_preferences (
+      pref_key VARCHAR(160) NOT NULL PRIMARY KEY,
+      user_id VARCHAR(80) NOT NULL DEFAULT '',
+      role VARCHAR(32) NOT NULL DEFAULT 'student',
+      branch_id VARCHAR(32) NOT NULL DEFAULT '1',
+      homework_notifications_enabled TINYINT(1) NOT NULL DEFAULT 1,
+      sound_preset VARCHAR(64) NOT NULL DEFAULT 'warm_chime',
+      custom_sound_name VARCHAR(255) NOT NULL DEFAULT '',
+      custom_sound_mime VARCHAR(120) NOT NULL DEFAULT '',
+      custom_sound_data LONGTEXT NULL,
+      updated_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP
+    ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci
+  `)
+
+  await db.query(`
     CREATE TABLE IF NOT EXISTS documents (
       id VARCHAR(80) NOT NULL PRIMARY KEY,
       category VARCHAR(24) NOT NULL,
@@ -420,6 +458,166 @@ export async function createTables() {
       INDEX docs_category_branch_idx (category, branch_id, created_at),
       INDEX docs_owner_idx (category, owner_id),
       INDEX docs_expiry_idx (category, expiry_date)
+    ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci
+  `)
+
+  await db.query(`
+    CREATE TABLE IF NOT EXISTS student_incidents (
+      id VARCHAR(80) NOT NULL PRIMARY KEY,
+      branch_id VARCHAR(32) NOT NULL DEFAULT '1',
+      student_id VARCHAR(80) NOT NULL,
+      student_name VARCHAR(200) NOT NULL,
+      admission_no VARCHAR(80) NOT NULL DEFAULT '',
+      class_name VARCHAR(80) NOT NULL DEFAULT '',
+      section VARCHAR(40) NOT NULL DEFAULT '',
+      title VARCHAR(200) NOT NULL,
+      category VARCHAR(80) NOT NULL DEFAULT 'Behaviour',
+      severity VARCHAR(24) NOT NULL DEFAULT 'Low',
+      incident_date VARCHAR(24) NOT NULL DEFAULT '',
+      description TEXT NULL,
+      action_taken TEXT NULL,
+      fa_deduction_marks DECIMAL(6, 2) NOT NULL DEFAULT 1.00,
+      target_exam_id VARCHAR(80) NOT NULL DEFAULT '',
+      target_exam_name VARCHAR(200) NOT NULL DEFAULT '',
+      target_subject VARCHAR(120) NOT NULL DEFAULT '',
+      applied_mark_id VARCHAR(80) NOT NULL DEFAULT '',
+      marks_before DECIMAL(8, 2) NULL,
+      marks_after DECIMAL(8, 2) NULL,
+      applied_reduction DECIMAL(8, 2) NOT NULL DEFAULT 0.00,
+      status VARCHAR(24) NOT NULL DEFAULT 'Pending',
+      reported_by_user_id INT UNSIGNED NULL,
+      reported_by_name VARCHAR(160) NOT NULL DEFAULT '',
+      reported_by_role VARCHAR(32) NOT NULL DEFAULT 'teacher',
+      reviewed_by_user_id INT UNSIGNED NULL,
+      reviewed_by_name VARCHAR(160) NOT NULL DEFAULT '',
+      review_remarks TEXT NULL,
+      reviewed_at TIMESTAMP NULL DEFAULT NULL,
+      created_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP,
+      updated_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
+      INDEX incidents_branch_status_idx (branch_id, status, incident_date),
+      INDEX incidents_student_idx (student_id, status)
+    ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci
+  `)
+
+  await db.query(`
+    CREATE TABLE IF NOT EXISTS property_maintenance (
+      id VARCHAR(80) NOT NULL PRIMARY KEY,
+      branch_id VARCHAR(32) NOT NULL DEFAULT '1',
+      property_name VARCHAR(200) NOT NULL,
+      category VARCHAR(80) NOT NULL DEFAULT 'Building & Civil',
+      location VARCHAR(200) NOT NULL DEFAULT '',
+      issue_title VARCHAR(200) NOT NULL,
+      description TEXT NULL,
+      priority VARCHAR(24) NOT NULL DEFAULT 'Medium',
+      reported_date VARCHAR(24) NOT NULL DEFAULT '',
+      target_date VARCHAR(24) NOT NULL DEFAULT '',
+      estimated_cost DECIMAL(12, 2) NOT NULL DEFAULT 0.00,
+      actual_cost DECIMAL(12, 2) NOT NULL DEFAULT 0.00,
+      assigned_to_employee_id VARCHAR(80) NOT NULL DEFAULT '',
+      assigned_to_name VARCHAR(160) NOT NULL DEFAULT '',
+      vendor_name VARCHAR(160) NOT NULL DEFAULT '',
+      vendor_phone VARCHAR(40) NOT NULL DEFAULT '',
+      status VARCHAR(24) NOT NULL DEFAULT 'Reported',
+      reported_by_user_id INT UNSIGNED NULL,
+      reported_by_name VARCHAR(160) NOT NULL DEFAULT '',
+      reported_by_role VARCHAR(32) NOT NULL DEFAULT 'teacher',
+      approved_by_name VARCHAR(160) NOT NULL DEFAULT '',
+      completion_notes TEXT NULL,
+      completed_at TIMESTAMP NULL DEFAULT NULL,
+      verified_at TIMESTAMP NULL DEFAULT NULL,
+      created_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP,
+      updated_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
+      INDEX maintenance_branch_status_idx (branch_id, status, priority),
+      INDEX maintenance_date_idx (reported_date)
+    ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci
+  `)
+
+  await db.query(`
+    CREATE TABLE IF NOT EXISTS staff_admissions (
+      id VARCHAR(80) NOT NULL PRIMARY KEY,
+      branch_id VARCHAR(32) NOT NULL DEFAULT '1',
+      application_no VARCHAR(80) NOT NULL UNIQUE,
+      applicant_name VARCHAR(200) NOT NULL,
+      mobile VARCHAR(40) NOT NULL DEFAULT '',
+      email VARCHAR(254) NOT NULL DEFAULT '',
+      role_name VARCHAR(120) NOT NULL DEFAULT 'Teacher',
+      department_id VARCHAR(80) NOT NULL DEFAULT '',
+      designation_id VARCHAR(80) NOT NULL DEFAULT '',
+      joining_date VARCHAR(24) NOT NULL DEFAULT '',
+      qualification VARCHAR(200) NOT NULL DEFAULT '',
+      status VARCHAR(32) NOT NULL DEFAULT 'Pending Review',
+      record_data JSON NOT NULL,
+      photo_data LONGTEXT NULL,
+      documents_data LONGTEXT NULL,
+      approved_employee_id VARCHAR(80) NOT NULL DEFAULT '',
+      reviewed_by_name VARCHAR(160) NOT NULL DEFAULT '',
+      review_remarks TEXT NULL,
+      reviewed_at TIMESTAMP NULL DEFAULT NULL,
+      created_by_name VARCHAR(160) NOT NULL DEFAULT '',
+      created_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP,
+      updated_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
+      INDEX staff_adm_branch_status_idx (branch_id, status, created_at)
+    ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci
+  `)
+
+  await db.query(`
+    CREATE TABLE IF NOT EXISTS staff_salary_structures (
+      employee_id VARCHAR(80) NOT NULL PRIMARY KEY,
+      branch_id VARCHAR(32) NOT NULL DEFAULT '1',
+      basic_salary DECIMAL(12, 2) NOT NULL DEFAULT 0.00,
+      hra DECIMAL(12, 2) NOT NULL DEFAULT 0.00,
+      da_ta DECIMAL(12, 2) NOT NULL DEFAULT 0.00,
+      special_allowance DECIMAL(12, 2) NOT NULL DEFAULT 0.00,
+      pf_deduction DECIMAL(12, 2) NOT NULL DEFAULT 0.00,
+      esi_deduction DECIMAL(12, 2) NOT NULL DEFAULT 0.00,
+      professional_tax DECIMAL(12, 2) NOT NULL DEFAULT 0.00,
+      paid_leave_allowance DECIMAL(5, 2) NOT NULL DEFAULT 1.00,
+      updated_by_name VARCHAR(160) NOT NULL DEFAULT '',
+      updated_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
+      INDEX salary_struct_branch_idx (branch_id)
+    ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci
+  `)
+
+  await db.query(`
+    CREATE TABLE IF NOT EXISTS staff_payroll_runs (
+      id VARCHAR(80) NOT NULL PRIMARY KEY,
+      branch_id VARCHAR(32) NOT NULL DEFAULT '1',
+      payroll_month VARCHAR(7) NOT NULL,
+      employee_id VARCHAR(80) NOT NULL,
+      employee_code VARCHAR(40) NOT NULL DEFAULT '',
+      employee_name VARCHAR(200) NOT NULL,
+      designation VARCHAR(120) NOT NULL DEFAULT '',
+      working_days DECIMAL(6, 2) NOT NULL DEFAULT 26.00,
+      present_days DECIMAL(6, 2) NOT NULL DEFAULT 0.00,
+      absent_days DECIMAL(6, 2) NOT NULL DEFAULT 0.00,
+      leave_days DECIMAL(6, 2) NOT NULL DEFAULT 0.00,
+      late_days INT UNSIGNED NOT NULL DEFAULT 0,
+      paid_leave_allowance DECIMAL(5, 2) NOT NULL DEFAULT 1.00,
+      late_penalty_enabled TINYINT(1) NOT NULL DEFAULT 1,
+      lop_days DECIMAL(6, 2) NOT NULL DEFAULT 0.00,
+      basic_salary DECIMAL(12, 2) NOT NULL DEFAULT 0.00,
+      hra DECIMAL(12, 2) NOT NULL DEFAULT 0.00,
+      da_ta DECIMAL(12, 2) NOT NULL DEFAULT 0.00,
+      special_allowance DECIMAL(12, 2) NOT NULL DEFAULT 0.00,
+      bonus DECIMAL(12, 2) NOT NULL DEFAULT 0.00,
+      gross_salary DECIMAL(12, 2) NOT NULL DEFAULT 0.00,
+      pf_deduction DECIMAL(12, 2) NOT NULL DEFAULT 0.00,
+      esi_deduction DECIMAL(12, 2) NOT NULL DEFAULT 0.00,
+      professional_tax DECIMAL(12, 2) NOT NULL DEFAULT 0.00,
+      loan_advance DECIMAL(12, 2) NOT NULL DEFAULT 0.00,
+      other_deduction DECIMAL(12, 2) NOT NULL DEFAULT 0.00,
+      lop_deduction DECIMAL(12, 2) NOT NULL DEFAULT 0.00,
+      total_deductions DECIMAL(12, 2) NOT NULL DEFAULT 0.00,
+      net_payable DECIMAL(12, 2) NOT NULL DEFAULT 0.00,
+      status VARCHAR(24) NOT NULL DEFAULT 'Draft',
+      remarks TEXT NULL,
+      generated_by_name VARCHAR(160) NOT NULL DEFAULT '',
+      approved_by_name VARCHAR(160) NOT NULL DEFAULT '',
+      paid_at TIMESTAMP NULL DEFAULT NULL,
+      created_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP,
+      updated_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
+      UNIQUE KEY uq_payroll_month_emp (payroll_month, employee_id),
+      INDEX payroll_branch_month_idx (branch_id, payroll_month, status)
     ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci
   `)
 

@@ -9,6 +9,7 @@ import {
 } from '../../seed-data/homeworkData.js'
 import { buildLiveTeachersFromEmployees } from '../utils/employeeSync.js'
 import { loadAcademicCatalog, parseAdmissionData } from '../utils/helpers.js'
+import { dispatchHomeworkAssignedNotifications } from './notificationsController.js'
 
 const HOMEWORK_DEFAULTS = {
   assignments: [],
@@ -132,11 +133,33 @@ export async function saveState(req, res) {
   if (!hasAssignments && !hasSubmissions) {
     return res.status(400).json({ message: 'At least one homework collection is required.' })
   }
+  const previous = hasAssignments ? await loadHomeworkCollections() : { assignments: [] }
+  const prevStatusById = new Map(
+    previous.assignments.map((a) => [String(a.id), String(a.status || 'Published')]),
+  )
+
   await saveHomeworkCollections(
     hasAssignments ? body.assignments : null,
     hasSubmissions ? body.submissions : null,
   )
-  return res.json({ ok: true })
+
+  let notificationsSent = 0
+  if (hasAssignments && body.notifyStudents !== false) {
+    for (const hw of body.assignments) {
+      const nextStatus = String(hw?.status || 'Published')
+      if (nextStatus === 'Draft') continue
+      const prevStatus = prevStatusById.get(String(hw?.id))
+      if (!prevStatus || prevStatus === 'Draft') {
+        const result = await dispatchHomeworkAssignedNotifications(db, hw, {
+          user: req.user,
+          soundPreset: body.notificationSound,
+        })
+        notificationsSent += result.total
+      }
+    }
+  }
+
+  return res.json({ ok: true, notificationsSent })
 }
 
 export async function createAssignment(req, res) {
@@ -187,7 +210,17 @@ export async function createAssignment(req, res) {
 
   const nextAssignments = [newAssignment, ...assignments]
   await saveHomeworkCollections(nextAssignments, submissions)
-  return res.status(201).json({ assignment: newAssignment })
+  const notificationsSent = await dispatchHomeworkAssignedNotifications(db, newAssignment, {
+    user: req.user,
+    soundPreset: body.notificationSound,
+    customSoundName: body.customSoundName,
+    sendNotification: body.notifyStudents !== false,
+  })
+  return res.status(201).json({
+    assignment: newAssignment,
+    notificationsSent: notificationsSent.total,
+    studentNotificationsSent: notificationsSent.studentCount,
+  })
 }
 
 export async function updateAssignment(req, res) {
@@ -201,11 +234,31 @@ export async function updateAssignment(req, res) {
   if (isBranchScoped(req.user) && String(assignments[index].branchId || '1') !== req.user.branchId) {
     return res.status(403).json({ message: 'You cannot modify homework from another campus.' })
   }
+  const previousStatus = String(assignments[index].status || 'Published')
   const updated = { ...assignments[index], ...body, id }
   const nextAssignments = [...assignments]
   nextAssignments[index] = updated
   await saveHomeworkCollections(nextAssignments, submissions)
-  return res.json({ assignment: updated })
+
+  let notificationsSent = { total: 0, studentCount: 0 }
+  const nextStatus = String(updated.status || 'Published')
+  if (
+    body.notifyStudents !== false &&
+    nextStatus !== 'Draft' &&
+    (previousStatus === 'Draft' || body.resendNotification === true)
+  ) {
+    notificationsSent = await dispatchHomeworkAssignedNotifications(db, updated, {
+      user: req.user,
+      soundPreset: body.notificationSound,
+      customSoundName: body.customSoundName,
+    })
+  }
+
+  return res.json({
+    assignment: updated,
+    notificationsSent: notificationsSent.total,
+    studentNotificationsSent: notificationsSent.studentCount,
+  })
 }
 
 export async function removeAssignment(req, res) {

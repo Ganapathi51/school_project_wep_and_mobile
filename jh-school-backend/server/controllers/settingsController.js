@@ -29,6 +29,13 @@ export async function bootstrap(_req, res) {
   for (const [key, fallback] of Object.entries(SETTINGS_DEFAULTS)) {
     collections[key] = map[key] !== undefined ? map[key] : fallback
   }
+  if (Array.isArray(collections.modules)) {
+    const existingIds = new Set(collections.modules.map((m) => String(m?.id || '')))
+    const missing = moduleCatalog.filter((m) => !existingIds.has(String(m.id)))
+    if (missing.length > 0) {
+      collections.modules = [...collections.modules, ...missing]
+    }
+  }
   return res.json({ collections })
 }
 

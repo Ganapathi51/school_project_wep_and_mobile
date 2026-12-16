@@ -6,6 +6,7 @@ import {
   Calendar,
   CalendarCheck,
   CheckCircle2,
+  CheckSquare,
   Eye,
   FileEdit,
   GraduationCap,
@@ -50,6 +51,7 @@ const iconMap = {
   Home,
   MessageSquare,
   FileEdit,
+  CheckSquare,
 }
 
 export function Modules() {

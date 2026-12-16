@@ -20,6 +20,11 @@ import reportsRoutes from './reportsRoutes.js'
 import settingsRoutes from './settingsRoutes.js'
 import notificationsRoutes from './notificationsRoutes.js'
 import documentsRoutes from './documentsRoutes.js'
+import staffDutiesRoutes from './staffDutiesRoutes.js'
+import incidentsRoutes from './incidentsRoutes.js'
+import propertyMaintenanceRoutes from './propertyMaintenanceRoutes.js'
+import staffAdmissionsRoutes from './staffAdmissionsRoutes.js'
+import salaryRoutes from './salaryRoutes.js'
 
 const apiRouter = Router()
 
@@ -54,5 +59,10 @@ apiRouter.use(reportsRoutes)
 apiRouter.use(settingsRoutes)
 apiRouter.use(notificationsRoutes)
 apiRouter.use(documentsRoutes)
+apiRouter.use(staffDutiesRoutes)
+apiRouter.use(incidentsRoutes)
+apiRouter.use(propertyMaintenanceRoutes)
+apiRouter.use(staffAdmissionsRoutes)
+apiRouter.use(salaryRoutes)
 
 export default apiRouter

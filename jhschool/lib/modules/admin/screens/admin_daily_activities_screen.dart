@@ -2,6 +2,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_screenutil/flutter_screenutil.dart';
 import 'package:google_fonts/google_fonts.dart';
+import 'package:intl/intl.dart';
 import 'package:jhschool/state/app_state.dart';
 
 class AdminDailyActivitiesScreen extends StatefulWidget {
@@ -10,12 +11,50 @@ class AdminDailyActivitiesScreen extends StatefulWidget {
   const AdminDailyActivitiesScreen({super.key, required this.state});
 
   @override
-  State<AdminDailyActivitiesScreen> createState() => _AdminDailyActivitiesScreenState();
+  State<AdminDailyActivitiesScreen> createState() =>
+      _AdminDailyActivitiesScreenState();
 }
 
-class _AdminDailyActivitiesScreenState extends State<AdminDailyActivitiesScreen> {
+class _AdminDailyActivitiesScreenState
+    extends State<AdminDailyActivitiesScreen> {
+  int _activeTab = 0; // 0: Daily Information, 1: Monthly Report
+  String _roleFilter = 'all'; // 'all' | 'student' | 'staff'
+  String _sourceFilter = 'all'; // 'all' | 'daily_activity' | 'attendance' | 'homework' | 'exam'
+  DateTime _selectedMonth = DateTime(DateTime.now().year, DateTime.now().month, 1);
+  bool _isLoading = false;
+
+  Map<String, dynamic> _dailySummary = {
+    'total': 4,
+    'completed': 3,
+    'bySource': {'daily_activity': 2, 'attendance': 1, 'homework': 1, 'exam': 0},
+    'byRole': {'student': 4, 'staff': 4},
+  };
+
+  Map<String, dynamic> _monthlySummary = {
+    'totalActivities': 18,
+    'completedCount': 14,
+    'totalParticipants': 240,
+    'studentActivityCount': 15,
+    'staffActivityCount': 10,
+    'mostActiveCategory': 'Daily Attendance',
+  };
+  List<Map<String, dynamic>> _monthlyBySource = [
+    {'label': 'Daily Activity', 'count': 6, 'completed': 5},
+    {'label': 'Attendance', 'count': 7, 'completed': 7},
+    {'label': 'Homework', 'count': 4, 'completed': 2},
+    {'label': 'Exam / Test', 'count': 1, 'completed': 0},
+  ];
+  List<Map<String, dynamic>> _monthlyByCategory = [
+    {'category': 'Student Attendance', 'sourceLabel': 'Attendance', 'count': 6, 'completed': 6},
+    {'category': 'Homework', 'sourceLabel': 'Homework', 'count': 4, 'completed': 2},
+    {'category': 'Assembly & Sports', 'sourceLabel': 'Daily Activity', 'count': 5, 'completed': 4},
+  ];
+
   List<Map<String, dynamic>> _activities = [
     {
+      'source': 'daily_activity',
+      'sourceLabel': 'Daily Activity',
+      'roleLabel': 'Students & Staff',
       'class': 'Class 10 - A',
       'teacher': 'Mohamed Rafiq',
       'subject': 'Mathematics & Science',
@@ -27,35 +66,44 @@ class _AdminDailyActivitiesScreenState extends State<AdminDailyActivitiesScreen>
       'color': const Color(0xFF1D4ED8),
     },
     {
+      'source': 'attendance',
+      'sourceLabel': 'Attendance',
+      'roleLabel': 'Students',
       'class': 'Class 6 - B',
       'teacher': 'Aisha Parveen',
-      'subject': 'English Language',
-      'time': 'Today, 01:15 PM',
-      'topics': 'Tense forms explanation (Past Continuous). Reading comprehension pages 44-46.',
-      'homework': 'Write 5 sentences in past continuous tense.',
-      'remarks': 'All students completed reading activity on time.',
-      'status': 'Verified',
+      'subject': 'Daily Attendance Roll',
+      'time': 'Today, 09:15 AM',
+      'topics': 'Present: 34 • Absent: 2 (Total 36)',
+      'homework': 'Morning attendance synced via Campus Register.',
+      'remarks': 'All absent parents notified.',
+      'status': 'Completed',
       'color': const Color(0xFF059669),
     },
     {
+      'source': 'homework',
+      'sourceLabel': 'Homework',
+      'roleLabel': 'Students & Teachers',
       'class': 'UKG - ZAHRA',
       'teacher': 'Khadija Banu',
       'subject': 'Early Childhood Activities',
       'time': 'Today, 11:45 AM',
-      'topics': 'Color identification with building blocks. Islamic manners: saying Bismillah before food.',
+      'topics': 'Color identification with building blocks. Alphabet tracing worksheet.',
       'homework': 'Practice tracing alphabet letter D & E.',
-      'remarks': 'Healthy snack time enjoyed by all children.',
+      'remarks': 'Assigned by class teacher.',
       'status': 'Pending Approval',
       'color': const Color(0xFF7C3AED),
     },
     {
-      'class': 'Class 9 - A',
-      'teacher': 'Abdul Kareem',
-      'subject': 'Physics & Chemistry',
-      'time': 'Today, 10:30 AM',
-      'topics': 'Law of Conservation of Mass lab experiment demonstration.',
-      'homework': 'Complete record notebook experiment #3.',
-      'remarks': 'Lab safety protocols observed well.',
+      'source': 'attendance',
+      'sourceLabel': 'Attendance',
+      'roleLabel': 'Teachers & Staff',
+      'class': 'Staff',
+      'teacher': 'HR / Admin',
+      'subject': 'Staff Attendance',
+      'time': 'Today, 08:30 AM',
+      'topics': 'Staff check-in recorded across teaching and support departments.',
+      'homework': 'Full attendance log verified.',
+      'remarks': 'Recorded via Biometric/QR Check-In.',
       'status': 'Verified',
       'color': const Color(0xFFD97706),
     },
@@ -64,40 +112,132 @@ class _AdminDailyActivitiesScreenState extends State<AdminDailyActivitiesScreen>
   @override
   void initState() {
     super.initState();
-    _loadLiveActivities();
+    _loadLiveReports();
   }
 
-  Future<void> _loadLiveActivities() async {
+  Color _colorForSource(String source) {
+    switch (source) {
+      case 'attendance':
+        return const Color(0xFF059669);
+      case 'homework':
+        return const Color(0xFFD97706);
+      case 'exam':
+        return const Color(0xFF7C3AED);
+      default:
+        return const Color(0xFF1D4ED8);
+    }
+  }
+
+  Future<void> _loadLiveReports() async {
     if (!widget.state.hasApiSession) return;
+    setState(() => _isLoading = true);
+    final monthStr = DateFormat('yyyy-MM').format(_selectedMonth);
+    final branch = widget.state.activeBranchId;
     try {
-      final boot = await widget.state.adminService.fetchDailyActivitiesBootstrap();
+      final results = await Future.wait([
+        widget.state.adminService
+            .fetchDailyActivityReport(
+              branchId: branch,
+              roleFilter: _roleFilter,
+              source: _sourceFilter,
+            )
+            .catchError((_) => <String, dynamic>{}),
+        widget.state.adminService
+            .fetchDailyActivityMonthlyReport(
+              month: monthStr,
+              branchId: branch,
+              roleFilter: _roleFilter,
+              source: _sourceFilter,
+            )
+            .catchError((_) => <String, dynamic>{}),
+        widget.state.adminService
+            .fetchDailyActivitiesBootstrap()
+            .catchError((_) => <String, dynamic>{}),
+      ]);
       if (!mounted) return;
-      final stateObj = (boot['state'] as Map<String, dynamic>?) ?? boot;
-      final logs = ((stateObj['studentActivities'] as List?) ??
-              (boot['studentActivities'] as List?) ??
+      final dailyRes = results[0];
+      final monthlyRes = results[1];
+      final bootRes = results[2];
+      final entries = ((dailyRes['entries'] as List?) ?? const [])
+          .whereType<Map<String, dynamic>>()
+          .toList();
+      final dSum = dailyRes['summary'];
+      final mSum = monthlyRes['summary'];
+
+      final stateObj = (bootRes['state'] as Map<String, dynamic>?) ?? bootRes;
+      final legacyLogs = ((stateObj['studentActivities'] as List?) ??
+              (bootRes['studentActivities'] as List?) ??
+              (bootRes['activities'] as List?) ??
               const [])
           .whereType<Map<String, dynamic>>()
           .toList();
-      if (logs.isEmpty) return;
 
-      const palette = [Color(0xFF1D4ED8), Color(0xFF059669), Color(0xFF7C3AED), Color(0xFFD97706)];
       setState(() {
-        _activities = logs.asMap().entries.map((entry) {
-          final a = entry.value;
-          return <String, dynamic>{
-            'class': '${a['className'] ?? 'Class'} - ${a['section'] ?? 'A'}',
-            'teacher': (a['recordedBy'] ?? a['teacherName'] ?? 'Faculty').toString(),
-            'subject': (a['activityType'] ?? a['category'] ?? 'Daily Activity').toString(),
-            'time': (a['date'] ?? 'Today').toString(),
-            'topics': (a['title'] ?? a['description'] ?? 'Logged Classroom Activity').toString(),
-            'homework': (a['followUp'] ?? 'See classroom notes').toString(),
-            'remarks': (a['remarks'] ?? 'Recorded via Mobile/Web Portal').toString(),
-            'status': (a['status'] ?? 'Verified').toString(),
-            'color': palette[entry.key % palette.length],
-          };
-        }).toList();
+        _isLoading = false;
+        if (dSum is Map<String, dynamic>) _dailySummary = dSum;
+        if (mSum is Map<String, dynamic>) _monthlySummary = mSum;
+        if (monthlyRes['bySource'] is List) {
+          _monthlyBySource = (monthlyRes['bySource'] as List)
+              .whereType<Map<String, dynamic>>()
+              .toList();
+        }
+        if (monthlyRes['byCategory'] is List) {
+          _monthlyByCategory = (monthlyRes['byCategory'] as List)
+              .whereType<Map<String, dynamic>>()
+              .toList();
+        }
+        if (entries.isNotEmpty) {
+          _activities = entries.map((e) {
+            final src = (e['source'] ?? 'daily_activity').toString();
+            final cls = (e['className'] ?? 'All').toString();
+            final sec = (e['section'] ?? '').toString();
+            return <String, dynamic>{
+              'source': src,
+              'sourceLabel': (e['sourceLabel'] ?? 'Daily Activity').toString(),
+              'roleLabel': (e['roleLabel'] ?? 'Students & Staff').toString(),
+              'class': sec.isNotEmpty && sec != 'All' && sec != '-' ? '$cls - $sec' : cls,
+              'teacher': (e['actorName'] ?? 'Staff').toString(),
+              'subject': '${e['sourceLabel'] ?? 'Activity'} • ${e['category'] ?? ''}',
+              'time': '${e['date'] ?? ''}${e['time'] != null && e['time'].toString().isNotEmpty ? ' • ${e['time']}' : ''}',
+              'topics': (e['title'] ?? 'Daily Activity').toString(),
+              'homework': (e['subtitle'] ?? 'Recorded in School ERP').toString(),
+              'remarks': 'Participants/Count: ${e['participantCount'] ?? 0} (${e['roleLabel'] ?? 'All'})',
+              'status': (e['status'] ?? 'Completed').toString(),
+              'color': _colorForSource(src),
+            };
+          }).toList();
+        } else if (legacyLogs.isNotEmpty) {
+          _activities = legacyLogs.asMap().entries.map((entry) {
+            final a = entry.value;
+            return <String, dynamic>{
+              'source': 'daily_activity',
+              'sourceLabel': 'Daily Activity',
+              'roleLabel': 'Students & Staff',
+              'class': '${a['className'] ?? (a['classes'] is List ? (a['classes'] as List).join(', ') : 'Class')} - ${a['section'] ?? 'A'}',
+              'teacher': (a['recordedBy'] ?? a['teacherName'] ?? 'Faculty').toString(),
+              'subject': (a['activityType'] ?? a['category'] ?? 'Daily Activity').toString(),
+              'time': (a['date'] ?? a['activityDate'] ?? 'Today').toString(),
+              'topics': (a['title'] ?? a['activityName'] ?? a['description'] ?? 'Logged Classroom Activity').toString(),
+              'homework': (a['followUp'] ?? a['description'] ?? 'See classroom notes').toString(),
+              'remarks': (a['remarks'] ?? 'Recorded via Mobile/Web Portal').toString(),
+              'status': (a['status'] ?? 'Verified').toString(),
+              'color': _colorForSource('daily_activity'),
+            };
+          }).toList();
+        } else if (dailyRes.containsKey('entries')) {
+          _activities = [];
+        }
       });
-    } catch (_) {}
+    } catch (_) {
+      if (mounted) setState(() => _isLoading = false);
+    }
+  }
+
+  Future<void> _shiftMonth(int delta) async {
+    setState(() {
+      _selectedMonth = DateTime(_selectedMonth.year, _selectedMonth.month + delta, 1);
+    });
+    await _loadLiveReports();
   }
 
   @override
@@ -109,38 +249,83 @@ class _AdminDailyActivitiesScreenState extends State<AdminDailyActivitiesScreen>
         child: Column(
           children: [
             _buildHeader(context),
+            if (_isLoading)
+              const LinearProgressIndicator(
+                minHeight: 2.5,
+                color: Color(0xFF1D4ED8),
+                backgroundColor: Color(0xFFE2E8F0),
+              ),
             Expanded(
-              child: SingleChildScrollView(
-                physics: const BouncingScrollPhysics(),
-                padding: EdgeInsets.symmetric(horizontal: 16.w, vertical: 14.h),
-                child: Column(
-                  crossAxisAlignment: CrossAxisAlignment.start,
-                  children: [
-                    _buildMetricsOverview(),
-                    SizedBox(height: 16.h),
-                    Row(
-                      mainAxisAlignment: MainAxisAlignment.spaceBetween,
-                      children: [
-                        Flexible(
-                          child: Text(
-                            'Class Learning Diaries Today',
-                            style: GoogleFonts.inter(fontSize: 15.sp, fontWeight: FontWeight.w800, color: const Color(0xFF0F172A)),
-                          ),
+              child: RefreshIndicator(
+                onRefresh: _loadLiveReports,
+                child: SingleChildScrollView(
+                  physics: const AlwaysScrollableScrollPhysics(parent: BouncingScrollPhysics()),
+                  padding: EdgeInsets.symmetric(horizontal: 16.w, vertical: 14.h),
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      _buildTabToggle(),
+                      SizedBox(height: 12.h),
+                      _buildFilterChips(),
+                      SizedBox(height: 14.h),
+                      _buildMetricsOverview(),
+                      SizedBox(height: 16.h),
+                      if (_activeTab == 0) ...[
+                        Row(
+                          mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                          children: [
+                            Flexible(
+                              child: Text(
+                                'Daily Activity Information',
+                                style: GoogleFonts.inter(
+                                  fontSize: 15.sp,
+                                  fontWeight: FontWeight.w800,
+                                  color: const Color(0xFF0F172A),
+                                ),
+                              ),
+                            ),
+                            Container(
+                              padding: EdgeInsets.symmetric(horizontal: 10.w, vertical: 4.h),
+                              decoration: BoxDecoration(
+                                color: const Color(0xFFEFF6FF),
+                                borderRadius: BorderRadius.circular(10.r),
+                              ),
+                              child: Text(
+                                '${_activities.length} Records',
+                                style: GoogleFonts.inter(
+                                  fontSize: 11.sp,
+                                  fontWeight: FontWeight.w700,
+                                  color: const Color(0xFF1D4ED8),
+                                ),
+                              ),
+                            ),
+                          ],
                         ),
-                        Container(
-                          padding: EdgeInsets.symmetric(horizontal: 10.w, vertical: 4.h),
-                          decoration: BoxDecoration(color: const Color(0xFFEFF6FF), borderRadius: BorderRadius.circular(10.r)),
-                          child: Text(
-                            '04 May 2026',
-                            style: GoogleFonts.inter(fontSize: 11.sp, fontWeight: FontWeight.w700, color: const Color(0xFF1D4ED8)),
-                          ),
-                        ),
+                        SizedBox(height: 12.h),
+                        if (_activities.isEmpty)
+                          Container(
+                            width: double.infinity,
+                            padding: EdgeInsets.all(24.w),
+                            decoration: BoxDecoration(
+                              color: Colors.white,
+                              borderRadius: BorderRadius.circular(16.r),
+                              border: Border.all(color: const Color(0xFFE2E8F0)),
+                            ),
+                            child: Center(
+                              child: Text(
+                                'No activity logs found for the selected filters.',
+                                style: GoogleFonts.inter(fontSize: 13.sp, color: const Color(0xFF64748B)),
+                              ),
+                            ),
+                          )
+                        else
+                          ..._activities.map(_buildActivityCard),
+                      ] else ...[
+                        _buildMonthlyReportView(),
                       ],
-                    ),
-                    SizedBox(height: 12.h),
-                    ..._activities.map((act) => _buildActivityCard(act)),
-                    SizedBox(height: 24.h),
-                  ],
+                      SizedBox(height: 24.h),
+                    ],
+                  ),
                 ),
               ),
             ),
@@ -154,6 +339,136 @@ class _AdminDailyActivitiesScreenState extends State<AdminDailyActivitiesScreen>
         icon: const Icon(Icons.note_add_rounded),
         label: Text('Log Class Activity', style: GoogleFonts.inter(fontWeight: FontWeight.w800, fontSize: 13.sp)),
       ),
+    );
+  }
+
+  Widget _buildTabToggle() {
+    return Container(
+      padding: EdgeInsets.all(4.w),
+      decoration: BoxDecoration(
+        color: Colors.white,
+        borderRadius: BorderRadius.circular(14.r),
+        border: Border.all(color: const Color(0xFFE2E8F0)),
+      ),
+      child: Row(
+        children: [
+          Expanded(
+            child: GestureDetector(
+              onTap: () => setState(() => _activeTab = 0),
+              child: Container(
+                padding: EdgeInsets.symmetric(vertical: 9.h),
+                decoration: BoxDecoration(
+                  color: _activeTab == 0 ? const Color(0xFF1D4ED8) : Colors.transparent,
+                  borderRadius: BorderRadius.circular(10.r),
+                ),
+                child: Center(
+                  child: Text(
+                    'Daily Information',
+                    style: GoogleFonts.inter(
+                      fontSize: 12.5.sp,
+                      fontWeight: FontWeight.w800,
+                      color: _activeTab == 0 ? Colors.white : const Color(0xFF475569),
+                    ),
+                  ),
+                ),
+              ),
+            ),
+          ),
+          Expanded(
+            child: GestureDetector(
+              onTap: () => setState(() => _activeTab = 1),
+              child: Container(
+                padding: EdgeInsets.symmetric(vertical: 9.h),
+                decoration: BoxDecoration(
+                  color: _activeTab == 1 ? const Color(0xFF1D4ED8) : Colors.transparent,
+                  borderRadius: BorderRadius.circular(10.r),
+                ),
+                child: Center(
+                  child: Text(
+                    'Monthly Report',
+                    style: GoogleFonts.inter(
+                      fontSize: 12.5.sp,
+                      fontWeight: FontWeight.w800,
+                      color: _activeTab == 1 ? Colors.white : const Color(0xFF475569),
+                    ),
+                  ),
+                ),
+              ),
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+
+  Widget _buildFilterChips() {
+    final roleChips = [
+      ('all', 'All Roles'),
+      ('student', 'Students'),
+      ('staff', 'Teachers & Staff'),
+    ];
+    final sourceChips = [
+      ('all', 'All Sources'),
+      ('daily_activity', 'Daily Logs'),
+      ('attendance', 'Attendance'),
+      ('homework', 'Homework'),
+      ('exam', 'Exams'),
+    ];
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        SingleChildScrollView(
+          scrollDirection: Axis.horizontal,
+          child: Row(
+            children: roleChips.map((item) {
+              final active = _roleFilter == item.$1;
+              return Padding(
+                padding: EdgeInsets.only(right: 6.w),
+                child: ChoiceChip(
+                  label: Text(item.$2),
+                  selected: active,
+                  selectedColor: const Color(0xFFDBEAFE),
+                  labelStyle: GoogleFonts.inter(
+                    fontSize: 11.sp,
+                    fontWeight: active ? FontWeight.w800 : FontWeight.w600,
+                    color: active ? const Color(0xFF1D4ED8) : const Color(0xFF475569),
+                  ),
+                  onSelected: (_) {
+                    setState(() => _roleFilter = item.$1);
+                    _loadLiveReports();
+                  },
+                ),
+              );
+            }).toList(),
+          ),
+        ),
+        SizedBox(height: 4.h),
+        SingleChildScrollView(
+          scrollDirection: Axis.horizontal,
+          child: Row(
+            children: sourceChips.map((item) {
+              final active = _sourceFilter == item.$1;
+              return Padding(
+                padding: EdgeInsets.only(right: 6.w),
+                child: ChoiceChip(
+                  label: Text(item.$2),
+                  selected: active,
+                  selectedColor: const Color(0xFFD1FAE5),
+                  labelStyle: GoogleFonts.inter(
+                    fontSize: 11.sp,
+                    fontWeight: active ? FontWeight.w800 : FontWeight.w600,
+                    color: active ? const Color(0xFF065F46) : const Color(0xFF475569),
+                  ),
+                  onSelected: (_) {
+                    setState(() => _sourceFilter = item.$1);
+                    _loadLiveReports();
+                  },
+                ),
+              );
+            }).toList(),
+          ),
+        ),
+      ],
     );
   }
 
@@ -191,11 +506,11 @@ class _AdminDailyActivitiesScreenState extends State<AdminDailyActivitiesScreen>
               crossAxisAlignment: CrossAxisAlignment.start,
               children: [
                 Text(
-                  'Daily Activities & Diary',
+                  'Daily Activities & Reports',
                   style: GoogleFonts.inter(fontSize: 18.sp, fontWeight: FontWeight.w800, color: Colors.white),
                 ),
                 Text(
-                  'Class-wise Teaching Logs & Student Remarks',
+                  'Daily Info & Monthly Analytics (Students & Staff)',
                   style: GoogleFonts.inter(fontSize: 11.5.sp, color: Colors.white.withValues(alpha: 0.85)),
                 ),
               ],
@@ -215,15 +530,25 @@ class _AdminDailyActivitiesScreenState extends State<AdminDailyActivitiesScreen>
   }
 
   Widget _buildMetricsOverview() {
+    final bySrc = (_dailySummary['bySource'] as Map?) ?? const {};
+    final total = _activeTab == 0
+        ? '${_dailySummary['total'] ?? _activities.length}'
+        : '${_monthlySummary['totalActivities'] ?? 0}';
+    final attCount = '${bySrc['attendance'] ?? 0}';
+    final hwExamCount = '${((bySrc['homework'] as num?)?.toInt() ?? 0) + ((bySrc['exam'] as num?)?.toInt() ?? 0)}';
+    final stuStaff = _activeTab == 0
+        ? '${(_dailySummary['byRole'] as Map?)?['student'] ?? 0}/${(_dailySummary['byRole'] as Map?)?['staff'] ?? 0}'
+        : '${_monthlySummary['studentActivityCount'] ?? 0}/${_monthlySummary['staffActivityCount'] ?? 0}';
+
     return Row(
       children: [
-        Expanded(child: _metricCard('Logs Today', '42 Classes', Icons.checklist_rtl_rounded, const Color(0xFF1D4ED8))),
+        Expanded(child: _metricCard(_activeTab == 0 ? 'Daily Total' : 'Month Total', total, Icons.checklist_rtl_rounded, const Color(0xFF1D4ED8))),
         SizedBox(width: 8.w),
-        Expanded(child: _metricCard('Submitted', '100%', Icons.check_circle_outline_rounded, const Color(0xFF059669))),
+        Expanded(child: _metricCard('Attendance', attCount, Icons.fact_check_rounded, const Color(0xFF059669))),
         SizedBox(width: 8.w),
-        Expanded(child: _metricCard('Remarks', '128', Icons.chat_bubble_outline_rounded, const Color(0xFF7C3AED))),
+        Expanded(child: _metricCard('HW / Exams', hwExamCount, Icons.assignment_rounded, const Color(0xFFD97706))),
         SizedBox(width: 8.w),
-        Expanded(child: _metricCard('Parent Views', '85%', Icons.visibility_outlined, const Color(0xFFD97706))),
+        Expanded(child: _metricCard('Stu / Staff', stuStaff, Icons.groups_rounded, const Color(0xFF7C3AED))),
       ],
     );
   }
@@ -259,9 +584,170 @@ class _AdminDailyActivitiesScreenState extends State<AdminDailyActivitiesScreen>
     );
   }
 
+  Widget _buildMonthlyReportView() {
+    final monthLabel = DateFormat('MMMM yyyy').format(_selectedMonth);
+    final maxSrcCount = _monthlyBySource.fold<int>(
+      1,
+      (m, e) => ((e['count'] as num?)?.toInt() ?? 0) > m ? ((e['count'] as num?)?.toInt() ?? 0) : m,
+    );
+
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        Container(
+          padding: EdgeInsets.symmetric(horizontal: 12.w, vertical: 8.h),
+          decoration: BoxDecoration(
+            color: Colors.white,
+            borderRadius: BorderRadius.circular(14.r),
+            border: Border.all(color: const Color(0xFFE2E8F0)),
+          ),
+          child: Row(
+            mainAxisAlignment: MainAxisAlignment.spaceBetween,
+            children: [
+              IconButton(
+                onPressed: () => _shiftMonth(-1),
+                icon: const Icon(Icons.chevron_left_rounded),
+              ),
+              Expanded(
+                child: Text(
+                  'Monthly Report: $monthLabel',
+                  textAlign: TextAlign.center,
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                  style: GoogleFonts.inter(fontSize: 13.5.sp, fontWeight: FontWeight.w800, color: const Color(0xFF0F172A)),
+                ),
+              ),
+              IconButton(
+                onPressed: () => _shiftMonth(1),
+                icon: const Icon(Icons.chevron_right_rounded),
+              ),
+            ],
+          ),
+        ),
+        SizedBox(height: 14.h),
+        Container(
+          padding: EdgeInsets.all(14.w),
+          decoration: BoxDecoration(
+            color: Colors.white,
+            borderRadius: BorderRadius.circular(18.r),
+            border: Border.all(color: const Color(0xFFE2E8F0)),
+          ),
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Text(
+                'Activity Breakdown by Source ($monthLabel)',
+                style: GoogleFonts.inter(fontSize: 13.5.sp, fontWeight: FontWeight.w800, color: const Color(0xFF0F172A)),
+              ),
+              SizedBox(height: 12.h),
+              if (_monthlyBySource.isEmpty)
+                Text('No records for $monthLabel.', style: GoogleFonts.inter(fontSize: 12.sp, color: const Color(0xFF64748B)))
+              else
+                ..._monthlyBySource.map((s) {
+                  final cnt = (s['count'] as num?)?.toInt() ?? 0;
+                  final comp = (s['completed'] as num?)?.toInt() ?? 0;
+                  final ratio = (cnt / maxSrcCount).clamp(0.05, 1.0);
+                  return Padding(
+                    padding: EdgeInsets.only(bottom: 10.h),
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        Row(
+                          mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                          children: [
+                            Expanded(
+                              child: Text(
+                                (s['label'] ?? 'Source').toString(),
+                                maxLines: 1,
+                                overflow: TextOverflow.ellipsis,
+                                style: GoogleFonts.inter(fontSize: 12.sp, fontWeight: FontWeight.w700, color: const Color(0xFF1E293B)),
+                              ),
+                            ),
+                            SizedBox(width: 8.w),
+                            Text(
+                              '$cnt total • $comp completed',
+                              style: GoogleFonts.inter(fontSize: 11.sp, fontWeight: FontWeight.w600, color: const Color(0xFF64748B)),
+                            ),
+                          ],
+                        ),
+                        SizedBox(height: 4.h),
+                        ClipRRect(
+                          borderRadius: BorderRadius.circular(6.r),
+                          child: LinearProgressIndicator(
+                            value: ratio,
+                            minHeight: 7.h,
+                            backgroundColor: const Color(0xFFF1F5F9),
+                            color: _colorForSource((s['source'] ?? '').toString()),
+                          ),
+                        ),
+                      ],
+                    ),
+                  );
+                }),
+            ],
+          ),
+        ),
+        SizedBox(height: 14.h),
+        Container(
+          padding: EdgeInsets.all(14.w),
+          decoration: BoxDecoration(
+            color: Colors.white,
+            borderRadius: BorderRadius.circular(18.r),
+            border: Border.all(color: const Color(0xFFE2E8F0)),
+          ),
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Text(
+                'Category Summary',
+                style: GoogleFonts.inter(fontSize: 13.5.sp, fontWeight: FontWeight.w800, color: const Color(0xFF0F172A)),
+              ),
+              SizedBox(height: 10.h),
+              if (_monthlyByCategory.isEmpty)
+                Text('No category entries in this month.', style: GoogleFonts.inter(fontSize: 12.sp, color: const Color(0xFF64748B)))
+              else
+                ..._monthlyByCategory.take(10).map((cat) => Container(
+                      margin: EdgeInsets.only(bottom: 8.h),
+                      padding: EdgeInsets.symmetric(horizontal: 10.w, vertical: 8.h),
+                      decoration: BoxDecoration(
+                        color: const Color(0xFFF8FAFC),
+                        borderRadius: BorderRadius.circular(10.r),
+                      ),
+                      child: Row(
+                        children: [
+                          Expanded(
+                            child: Column(
+                              crossAxisAlignment: CrossAxisAlignment.start,
+                              children: [
+                                Text(
+                                  (cat['category'] ?? 'Category').toString(),
+                                  style: GoogleFonts.inter(fontSize: 12.5.sp, fontWeight: FontWeight.w700, color: const Color(0xFF0F172A)),
+                                ),
+                                Text(
+                                  (cat['sourceLabel'] ?? 'Activity').toString(),
+                                  style: GoogleFonts.inter(fontSize: 10.5.sp, color: const Color(0xFF64748B)),
+                                ),
+                              ],
+                            ),
+                          ),
+                          Text(
+                            '${cat['count'] ?? 0} logs',
+                            style: GoogleFonts.inter(fontSize: 12.sp, fontWeight: FontWeight.w800, color: const Color(0xFF1D4ED8)),
+                          ),
+                        ],
+                      ),
+                    )),
+            ],
+          ),
+        ),
+      ],
+    );
+  }
+
   Widget _buildActivityCard(Map<String, dynamic> act) {
     final color = act['color'] as Color;
-    final bool isVerified = act['status'] == 'Verified';
+    final st = (act['status'] ?? '').toString();
+    final bool isDone = st == 'Verified' || st == 'Completed' || st == 'Present';
 
     return Container(
       margin: EdgeInsets.only(bottom: 12.h),
@@ -290,12 +776,12 @@ class _AdminDailyActivitiesScreenState extends State<AdminDailyActivitiesScreen>
                     Container(
                       padding: EdgeInsets.symmetric(horizontal: 8.w, vertical: 4.h),
                       decoration: BoxDecoration(color: color.withValues(alpha: 0.12), borderRadius: BorderRadius.circular(8.r)),
-                      child: Text(act['class'], style: GoogleFonts.inter(fontSize: 11.sp, fontWeight: FontWeight.w800, color: color)),
+                      child: Text((act['class'] ?? 'All').toString(), style: GoogleFonts.inter(fontSize: 11.sp, fontWeight: FontWeight.w800, color: color)),
                     ),
                     SizedBox(width: 8.w),
                     Expanded(
                       child: Text(
-                        act['subject'],
+                        (act['subject'] ?? '').toString(),
                         maxLines: 1,
                         overflow: TextOverflow.ellipsis,
                         style: GoogleFonts.inter(fontSize: 12.sp, fontWeight: FontWeight.w700, color: const Color(0xFF334155)),
@@ -308,15 +794,15 @@ class _AdminDailyActivitiesScreenState extends State<AdminDailyActivitiesScreen>
               Container(
                 padding: EdgeInsets.symmetric(horizontal: 7.w, vertical: 2.h),
                 decoration: BoxDecoration(
-                  color: isVerified ? const Color(0xFFDCFCE7) : const Color(0xFFFEF3C7),
+                  color: isDone ? const Color(0xFFDCFCE7) : const Color(0xFFFEF3C7),
                   borderRadius: BorderRadius.circular(6.r),
                 ),
                 child: Text(
-                  act['status'],
+                  st,
                   style: GoogleFonts.inter(
                     fontSize: 9.5.sp,
                     fontWeight: FontWeight.w800,
-                    color: isVerified ? const Color(0xFF15803D) : const Color(0xFFB45309),
+                    color: isDone ? const Color(0xFF15803D) : const Color(0xFFB45309),
                   ),
                 ),
               ),
@@ -324,8 +810,8 @@ class _AdminDailyActivitiesScreenState extends State<AdminDailyActivitiesScreen>
           ),
           SizedBox(height: 10.h),
           Text(
-            act['topics'],
-            style: GoogleFonts.inter(fontSize: 13.sp, fontWeight: FontWeight.w600, color: const Color(0xFF0F172A), height: 1.4),
+            (act['topics'] ?? '').toString(),
+            style: GoogleFonts.inter(fontSize: 13.sp, fontWeight: FontWeight.w700, color: const Color(0xFF0F172A), height: 1.4),
           ),
           SizedBox(height: 8.h),
           Container(
@@ -336,13 +822,13 @@ class _AdminDailyActivitiesScreenState extends State<AdminDailyActivitiesScreen>
               children: [
                 Row(
                   children: [
-                    Icon(Icons.assignment_outlined, size: 14.sp, color: const Color(0xFF1D4ED8)),
+                    Icon(Icons.info_outline_rounded, size: 14.sp, color: const Color(0xFF1D4ED8)),
                     SizedBox(width: 4.w),
-                    Text('Homework Assigned:', style: GoogleFonts.inter(fontSize: 11.sp, fontWeight: FontWeight.w700, color: const Color(0xFF1D4ED8))),
+                    Text((act['roleLabel'] ?? 'Students & Staff').toString(), style: GoogleFonts.inter(fontSize: 11.sp, fontWeight: FontWeight.w700, color: const Color(0xFF1D4ED8))),
                   ],
                 ),
                 SizedBox(height: 3.h),
-                Text(act['homework'], style: GoogleFonts.inter(fontSize: 11.5.sp, color: const Color(0xFF475569))),
+                Text((act['homework'] ?? '').toString(), style: GoogleFonts.inter(fontSize: 11.5.sp, color: const Color(0xFF475569))),
               ],
             ),
           ),
@@ -352,14 +838,14 @@ class _AdminDailyActivitiesScreenState extends State<AdminDailyActivitiesScreen>
             children: [
               Expanded(
                 child: Text(
-                  'Teacher: ${act['teacher']}',
+                  'By: ${act['teacher'] ?? 'Staff'}',
                   maxLines: 1,
                   overflow: TextOverflow.ellipsis,
                   style: GoogleFonts.inter(fontSize: 11.sp, fontWeight: FontWeight.w600, color: const Color(0xFF64748B)),
                 ),
               ),
               SizedBox(width: 8.w),
-              Text(act['time'], style: GoogleFonts.inter(fontSize: 10.5.sp, color: const Color(0xFF94A3B8))),
+              Text((act['time'] ?? '').toString(), style: GoogleFonts.inter(fontSize: 10.5.sp, color: const Color(0xFF94A3B8))),
             ],
           ),
         ],
@@ -368,6 +854,9 @@ class _AdminDailyActivitiesScreenState extends State<AdminDailyActivitiesScreen>
   }
 
   void _showAddDiaryModal(BuildContext context) {
+    final classCtrl = TextEditingController();
+    final titleCtrl = TextEditingController();
+    final descCtrl = TextEditingController();
     showModalBottomSheet(
       context: context,
       isScrollControlled: true,
@@ -382,13 +871,11 @@ class _AdminDailyActivitiesScreenState extends State<AdminDailyActivitiesScreen>
             children: [
               Text('Record Class Diary Entry', style: GoogleFonts.inter(fontSize: 18.sp, fontWeight: FontWeight.w900, color: const Color(0xFF0F172A))),
               SizedBox(height: 16.h),
-              _field('Target Class', 'e.g. Class 10 - A'),
+              _field('Target Class', 'e.g. Standard III', controller: classCtrl),
               SizedBox(height: 10.h),
-              _field('Subject & Periods', 'e.g. Science - Period 3 & 4'),
+              _field('Activity Title / Subject', 'e.g. Science Lab Demonstration', controller: titleCtrl),
               SizedBox(height: 10.h),
-              _field('Topics Covered Today', 'e.g. Chapter 5: Periodic Table'),
-              SizedBox(height: 10.h),
-              _field('Homework Given', 'e.g. Memorize first 20 elements'),
+              _field('Topics Covered / Notes', 'e.g. Chapter 5: Periodic Table', controller: descCtrl),
               SizedBox(height: 20.h),
               SizedBox(
                 width: double.infinity,
@@ -415,13 +902,14 @@ class _AdminDailyActivitiesScreenState extends State<AdminDailyActivitiesScreen>
     );
   }
 
-  Widget _field(String label, String hint) {
+  Widget _field(String label, String hint, {TextEditingController? controller}) {
     return Column(
       crossAxisAlignment: CrossAxisAlignment.start,
       children: [
         Text(label, style: GoogleFonts.inter(fontSize: 11.5.sp, fontWeight: FontWeight.w700, color: const Color(0xFF334155))),
         SizedBox(height: 5.h),
         TextField(
+          controller: controller,
           decoration: InputDecoration(
             hintText: hint,
             hintStyle: GoogleFonts.inter(fontSize: 12.sp, color: const Color(0xFF94A3B8)),
@@ -435,4 +923,3 @@ class _AdminDailyActivitiesScreenState extends State<AdminDailyActivitiesScreen>
     );
   }
 }
-

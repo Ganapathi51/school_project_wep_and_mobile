@@ -24,6 +24,7 @@ import {
 import { adminBranches } from '../../data/adminData'
 import { directoryClasses } from '../../data/studentDirectoryData'
 import { cn, isValidMobile10Digits, parseJsonResponse, sanitizeMobile10Digits } from '../../lib/utils'
+import { StudentDetailsModal } from '../../components/StudentDetailsModal'
 
 const PAGE_SIZE = 8
 
@@ -79,6 +80,7 @@ export function AdminParents() {
   const [showAddModal, setShowAddModal] = useState(false)
   const [editingParent, setEditingParent] = useState(null)
   const [viewingParent, setViewingParent] = useState(null)
+  const [viewingStudentKey, setViewingStudentKey] = useState(null)
   const [deletingParent, setDeletingParent] = useState(null)
   const [formData, setFormData] = useState(EMPTY_FORM)
 
@@ -658,7 +660,18 @@ export function AdminParents() {
                         )}
                       </td>
                       <td className="py-3 px-4">
-                        <p className="font-medium text-slate-800">{p.studentName}</p>
+                        {p.studentId || p.studentAdmissionNo ? (
+                          <button
+                            type="button"
+                            onClick={() => setViewingStudentKey(p.studentId || p.studentAdmissionNo)}
+                            className="font-medium text-[#1765B5] hover:underline text-left cursor-pointer"
+                            title="Open Student Details Popup"
+                          >
+                            {p.studentName}
+                          </button>
+                        ) : (
+                          <p className="font-medium text-slate-800">{p.studentName}</p>
+                        )}
                         <div className="mt-0.5 flex items-center gap-1.5">
                           <span className="rounded bg-slate-100 px-1.5 py-0.5 text-[10.5px] font-semibold text-slate-600">
                             {p.studentClass}
@@ -1086,6 +1099,12 @@ export function AdminParents() {
             </div>
           </div>
         </div>
+      )}
+      {viewingStudentKey && (
+        <StudentDetailsModal
+          studentId={viewingStudentKey}
+          onClose={() => setViewingStudentKey(null)}
+        />
       )}
     </div>
   )

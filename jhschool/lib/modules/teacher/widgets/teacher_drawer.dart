@@ -89,6 +89,30 @@ class TeacherDrawer extends StatelessWidget {
         ),
         PortalDrawerItem(
           state: state,
+          icon: Icons.task_alt_rounded,
+          title: 'Staff Duties',
+          screen: 'staff-duties',
+        ),
+        PortalDrawerItem(
+          state: state,
+          icon: Icons.warning_amber_rounded,
+          title: 'Incident / Behaviour',
+          screen: 'incidents',
+        ),
+        PortalDrawerItem(
+          state: state,
+          icon: Icons.build_rounded,
+          title: 'Property Maintenance',
+          screen: 'property-maintenance',
+        ),
+        PortalDrawerItem(
+          state: state,
+          icon: Icons.payments_rounded,
+          title: 'My Salary / Payslips',
+          screen: 'staff-salary',
+        ),
+        PortalDrawerItem(
+          state: state,
           icon: Icons.event_note_rounded,
           title: 'Events & Notice',
           screen: 'events',

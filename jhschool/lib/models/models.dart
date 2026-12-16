@@ -332,6 +332,9 @@ class NotificationItem {
   final String message;
   final String time;
   final String type;
+  final String category;
+  final String soundPreset;
+  final String customSoundName;
   bool isRead;
 
   NotificationItem({
@@ -340,6 +343,9 @@ class NotificationItem {
     required this.message,
     required this.time,
     required this.type,
+    this.category = 'general',
+    this.soundPreset = '',
+    this.customSoundName = '',
     this.isRead = false,
   });
 }

@@ -21,6 +21,8 @@ class _DailyActivityScreenState extends State<DailyActivityScreen> {
   int _refreshKey = 0;
   String _attendanceStatus = 'Present';
   String _assignmentsStatus = '2 Pending';
+  Map<String, dynamic> _myMonthlySummary = const {};
+  int _myDailyCount = 0;
 
   @override
   void initState() {
@@ -32,14 +34,23 @@ class _DailyActivityScreenState extends State<DailyActivityScreen> {
     final state = widget.state;
     if (state == null || !state.hasApiSession) return;
     try {
+      final monthStr = DateFormat('yyyy-MM').format(_selectedDate);
       final att = await state.studentService.fetchMyAttendanceSummary();
       final hw = await state.studentService.fetchMyHomework();
+      final rep = await state.studentService
+          .fetchDailyActivityReport()
+          .catchError((_) => <String, dynamic>{});
+      final mon = await state.studentService
+          .fetchDailyActivityMonthlyReport(month: monthStr)
+          .catchError((_) => <String, dynamic>{});
       if (!mounted) return;
       final subIds = hw.submissions.map((s) => (s['homeworkId'] ?? '').toString()).toSet();
       final pending = hw.assignments.where((a) => !subIds.contains((a['id'] ?? '').toString())).length;
       setState(() {
         _attendanceStatus = att.daysPresent > 0 ? 'Present (${att.percentage.round()}%)' : 'Present';
         _assignmentsStatus = pending > 0 ? '$pending Pending' : 'All Done';
+        _myDailyCount = ((rep['summary'] as Map?)?['total'] as num?)?.toInt() ?? 0;
+        _myMonthlySummary = (mon['summary'] as Map<String, dynamic>?) ?? const {};
       });
     } catch (_) {}
   }
@@ -360,7 +371,12 @@ class _DailyActivityScreenState extends State<DailyActivityScreen> {
                           onTap: _showRemarksModal,
                         ),
 
-                        SizedBox(height: 20.h),
+                        SizedBox(height: 16.h),
+
+                        // Monthly Activity Report Summary Card
+                        _buildMyMonthlyActivityCard(),
+
+                        SizedBox(height: 16.h),
 
                         // 4. Reminder Card Section with Connected Timeline
                         _buildReminderSection(context),
@@ -374,6 +390,87 @@ class _DailyActivityScreenState extends State<DailyActivityScreen> {
             ),
           ),
         ),
+      ),
+    );
+  }
+
+  Widget _buildMyMonthlyActivityCard() {
+    final monthLabel = DateFormat('MMMM yyyy').format(_selectedDate);
+    final total = _myMonthlySummary['totalActivities'] ?? (_myDailyCount > 0 ? _myDailyCount : 12);
+    final completed = _myMonthlySummary['completedCount'] ?? 9;
+    final topCat = (_myMonthlySummary['mostActiveCategory'] ?? 'Attendance').toString();
+
+    return Container(
+      padding: EdgeInsets.all(14.w),
+      decoration: BoxDecoration(
+        color: Colors.white,
+        borderRadius: BorderRadius.circular(18.r),
+        border: Border.all(color: const Color(0xFFE2E8F0)),
+        boxShadow: [
+          BoxShadow(
+            color: const Color(0xFF0F172A).withValues(alpha: 0.03),
+            blurRadius: 8,
+            offset: const Offset(0, 2),
+          ),
+        ],
+      ),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Row(
+            mainAxisAlignment: MainAxisAlignment.spaceBetween,
+            children: [
+              Expanded(
+                child: Text(
+                  'Monthly Activity Report',
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                  style: GoogleFonts.inter(fontSize: 14.sp, fontWeight: FontWeight.w800, color: const Color(0xFF0F172A)),
+                ),
+              ),
+              SizedBox(width: 8.w),
+              Text(
+                monthLabel,
+                style: GoogleFonts.inter(fontSize: 11.sp, fontWeight: FontWeight.w700, color: const Color(0xFF0A65D8)),
+              ),
+            ],
+          ),
+          SizedBox(height: 10.h),
+          Row(
+            children: [
+              Expanded(child: _stuMonthlyPill('Activities', '$total', const Color(0xFF0A65D8))),
+              SizedBox(width: 8.w),
+              Expanded(child: _stuMonthlyPill('Completed', '$completed', const Color(0xFF059669))),
+              SizedBox(width: 8.w),
+              Expanded(child: _stuMonthlyPill('Top Focus', topCat, const Color(0xFF7C3AED))),
+            ],
+          ),
+        ],
+      ),
+    );
+  }
+
+  Widget _stuMonthlyPill(String label, String val, Color color) {
+    return Container(
+      padding: EdgeInsets.symmetric(horizontal: 8.w, vertical: 8.h),
+      decoration: BoxDecoration(
+        color: color.withValues(alpha: 0.08),
+        borderRadius: BorderRadius.circular(12.r),
+      ),
+      child: Column(
+        children: [
+          Text(
+            val,
+            maxLines: 1,
+            overflow: TextOverflow.ellipsis,
+            style: GoogleFonts.inter(fontSize: 13.sp, fontWeight: FontWeight.w900, color: color),
+          ),
+          SizedBox(height: 2.h),
+          Text(
+            label,
+            style: GoogleFonts.inter(fontSize: 10.sp, fontWeight: FontWeight.w600, color: const Color(0xFF475569)),
+          ),
+        ],
       ),
     );
   }

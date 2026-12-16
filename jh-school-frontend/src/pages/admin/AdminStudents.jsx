@@ -17,6 +17,7 @@ import { adminBranches } from '../../data/adminData'
 import { directoryStatuses } from '../../data/studentDirectoryData'
 import { invalidateAcademicStore } from './academic/academicStore'
 import { isValidMobile10Digits, parseJsonResponse, sanitizeMobile10Digits } from '../../lib/utils'
+import { StudentDetailsModal } from '../../components/StudentDetailsModal'
 
 const PAGE_SIZE = 8
 
@@ -1063,7 +1064,13 @@ export function AdminStudents() {
                           <p className="text-[10px] font-normal text-slate-400">Roll: {s.rollNo}</p>
                         </td>
                         <td className="py-3 px-4">
-                          <p className="font-semibold text-slate-900">{s.name}</p>
+                          <button
+                            type="button"
+                            onClick={() => setActiveModalStudent(s)}
+                            className="font-semibold text-slate-900 hover:text-emerald-700 hover:underline text-left cursor-pointer"
+                          >
+                            {s.name}
+                          </button>
                           <p className="text-[10px] text-slate-400">{s.gender}</p>
                         </td>
                         <td className="py-3 px-4">
@@ -1628,123 +1635,42 @@ export function AdminStudents() {
         </div>
       )}
 
-      {/* VIEW DETAILS & ID CARD PREVIEW MODAL */}
+      {/* VIEW FULL ROLE-SCOPED STUDENT DETAILS POPUP */}
       {activeModalStudent && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/60 backdrop-blur-xs p-4 animate-fade-overlay">
-          <div className="w-full max-w-lg rounded-3xl border border-slate-200 bg-white p-6 shadow-2xl space-y-5 animate-modal-pop">
-            <div className="flex items-center justify-between border-b border-slate-100 pb-4">
-              <div className="flex items-center gap-3">
-                {activeModalStudent.studentPhoto ? (
-                  <img src={activeModalStudent.studentPhoto} alt={`${activeModalStudent.name} student`} className="h-12 w-12 rounded-2xl object-cover" />
-                ) : (
-                  <div className={`flex h-12 w-12 items-center justify-center rounded-2xl font-bold text-base ${activeModalStudent.avatarColor}`}>
-                    {activeModalStudent.name.charAt(0)}
-                  </div>
-                )}
-                <div>
-                  <h3 className="font-display text-xl font-bold text-slate-900">
-                    {activeModalStudent.name}
-                  </h3>
-                  <p className="text-xs text-emerald-800 font-mono font-semibold">
-                    {activeModalStudent.admissionNo} &bull; Roll: {activeModalStudent.rollNo}
-                  </p>
-                </div>
-              </div>
-              <button
-                type="button"
-                onClick={() => setActiveModalStudent(null)}
-                className="rounded-lg p-1.5 text-slate-400 hover:bg-slate-100 hover:text-slate-700"
-              >
-                <X className="h-5 w-5" />
-              </button>
-            </div>
-
-            <div className="grid grid-cols-2 gap-3 text-xs">
-              <div className="rounded-xl border border-slate-100 bg-slate-50 p-3 space-y-1">
-                <p className="text-[10px] text-slate-400 uppercase font-bold">Class &amp; Section</p>
-                <p className="font-semibold text-slate-900">{activeModalStudent.class} - {activeModalStudent.section}</p>
-              </div>
-              <div className="rounded-xl border border-slate-100 bg-slate-50 p-3 space-y-1">
-                <p className="text-[10px] text-slate-400 uppercase font-bold">Gender</p>
-                <p className="font-semibold text-slate-900">{activeModalStudent.gender}</p>
-              </div>
-              <div className="rounded-xl border border-slate-100 bg-slate-50 p-3 space-y-1">
-                <p className="text-[10px] text-slate-400 uppercase font-bold">Guardian / Father</p>
-                <p className="font-semibold text-slate-900">{activeModalStudent.parentName}</p>
-              </div>
-              <div className="rounded-xl border border-slate-100 bg-slate-50 p-3 space-y-1">
-                <p className="text-[10px] text-slate-400 uppercase font-bold">Contact Number</p>
-                <p className="font-semibold text-slate-900">{activeModalStudent.contact}</p>
-              </div>
-              <div className="rounded-xl border border-slate-100 bg-slate-50 p-3 space-y-1">
-                <p className="text-[10px] text-slate-400 uppercase font-bold">Fee Account</p>
-                <p className="font-bold text-emerald-800">{activeModalStudent.feeStatus}</p>
-              </div>
-              <div className="rounded-xl border border-slate-100 bg-slate-50 p-3 space-y-1">
-                <p className="text-[10px] text-slate-400 uppercase font-bold">Attendance Record</p>
-                <p className="font-bold text-emerald-700">{activeModalStudent.attendance} Present</p>
-              </div>
-              <div className="rounded-xl border border-slate-100 bg-slate-50 p-3 space-y-1">
-                <p className="text-[10px] text-slate-400 uppercase font-bold">Branch</p>
-                <p className="font-semibold text-slate-900">{activeModalStudent.branchCode}</p>
-              </div>
-              <div className="rounded-xl border border-slate-100 bg-slate-50 p-3 space-y-1">
-                <p className="text-[10px] text-slate-400 uppercase font-bold">Status</p>
-                <p className={`font-bold ${activeModalStudent.status === 'Active' ? 'text-emerald-700' : 'text-slate-600'}`}>
-                  {activeModalStudent.status} &bull; Login {activeModalStudent.accountStatus}
-                </p>
-              </div>
-            </div>
-
-            <div className="rounded-2xl border-2 border-dashed border-emerald-300 bg-emerald-50/50 p-4">
-              <div className="flex items-center justify-between border-b border-emerald-200 pb-2">
-                <span className="text-[10px] font-bold text-emerald-800 uppercase">JH SCHOOL OFFICIAL ID CARD</span>
-                <span className="text-[10px] font-mono text-emerald-700">2026–2027</span>
-              </div>
-              <div className="mt-3 flex items-center gap-3">
-                <div className="flex h-14 w-14 shrink-0 items-center justify-center rounded-xl bg-forest text-gold font-bold text-lg">
-                  {activeModalStudent.name.charAt(0)}
-                </div>
-                <div className="text-xs space-y-0.5">
-                  <p className="font-bold text-slate-900">{activeModalStudent.name}</p>
-                  <p className="text-slate-600">Class: {activeModalStudent.class} ({activeModalStudent.section})</p>
-                  <p className="text-slate-600">ID: {activeModalStudent.admissionNo}</p>
-                </div>
-              </div>
-            </div>
-
-            <div className="flex flex-wrap items-center justify-end gap-2.5 pt-2 border-t border-slate-100">
-              <button
-                type="button"
-                onClick={() => handleToggleDeactivate(activeModalStudent)}
-                className={`inline-flex items-center gap-1.5 rounded-xl border px-4 py-2 text-xs font-bold cursor-pointer ${
-                  activeModalStudent.status === 'Deactivated' || activeModalStudent.accountStatus === 'Deactivated'
-                    ? 'border-emerald-300 bg-emerald-50 text-emerald-800 hover:bg-emerald-100'
-                    : 'border-amber-300 bg-amber-50 text-amber-800 hover:bg-amber-100'
-                }`}
-              >
-                <Power className="h-3.5 w-3.5" />
-                {activeModalStudent.status === 'Deactivated' || activeModalStudent.accountStatus === 'Deactivated'
-                  ? 'Activate Student'
-                  : 'Deactivate Student'}
-              </button>
-              <button
-                type="button"
-                onClick={() => alert(`Printing official laminated ID Card for ${activeModalStudent.name}...`)}
-                className="rounded-xl border border-emerald-300 bg-emerald-50 px-4 py-2 text-xs font-bold text-emerald-800 hover:bg-emerald-100"
-              >
-                Print ID Card
-              </button>
-              <button
-                type="button"
-                onClick={() => setActiveModalStudent(null)}
-                className="rounded-xl bg-forest px-4 py-2 text-xs font-semibold text-cream hover:bg-forest/90"
-              >
-                Close
-              </button>
-            </div>
-          </div>
-        </div>
+        <StudentDetailsModal
+          studentId={activeModalStudent.id || activeModalStudent.admissionNo}
+          initialStudent={activeModalStudent}
+          onClose={() => setActiveModalStudent(null)}
+          renderFooterActions={(details, stu) => (
+            <>
+              {details?.visibility?.adminMeta && (
+                <button
+                  type="button"
+                  onClick={() => handleToggleDeactivate(activeModalStudent)}
+                  className={`inline-flex items-center gap-1.5 rounded-xl border px-4 py-2 text-xs font-bold cursor-pointer ${
+                    activeModalStudent.status === 'Deactivated' || activeModalStudent.accountStatus === 'Deactivated'
+                      ? 'border-emerald-300 bg-emerald-50 text-emerald-800 hover:bg-emerald-100'
+                      : 'border-amber-300 bg-amber-50 text-amber-800 hover:bg-amber-100'
+                  }`}
+                >
+                  <Power className="h-3.5 w-3.5" />
+                  {activeModalStudent.status === 'Deactivated' || activeModalStudent.accountStatus === 'Deactivated'
+                    ? 'Activate Student'
+                    : 'Deactivate Student'}
+                </button>
+              )}
+              {details?.visibility?.idCard && (
+                <button
+                  type="button"
+                  onClick={() => alert(`Printing official laminated ID Card for ${stu?.name || activeModalStudent.name}...`)}
+                  className="rounded-xl border border-emerald-300 bg-emerald-50 px-4 py-2 text-xs font-bold text-emerald-800 hover:bg-emerald-100 cursor-pointer"
+                >
+                  Print ID Card
+                </button>
+              )}
+            </>
+          )}
+        />
       )}
     </div>
   )

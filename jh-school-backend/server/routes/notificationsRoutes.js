@@ -3,13 +3,17 @@ import { ROLES } from '../auth/roles.js'
 import { asyncRoute, requireAuth, requireRole } from '../middleware/auth.js'
 import {
   clearNotifications,
+  getSoundSettings,
   listNotifications,
   markNotificationRead,
   sendFeeReminders,
+  updateSoundSettings,
 } from '../controllers/notificationsController.js'
 
 const router = Router()
 
+router.get('/notifications/sound-settings', requireAuth, asyncRoute(getSoundSettings))
+router.put('/notifications/sound-settings', requireAuth, asyncRoute(updateSoundSettings))
 router.get('/notifications', requireAuth, asyncRoute(listNotifications))
 router.post(
   '/notifications/fee-reminders',

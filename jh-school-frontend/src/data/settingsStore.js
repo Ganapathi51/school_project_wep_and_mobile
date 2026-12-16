@@ -40,7 +40,7 @@ function uid(prefix) {
   return `${prefix}-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 6)}`
 }
 
-async function bootstrapSettings(force = false) {
+export async function bootstrapSettings(force = false) {
   if (hydratePromise && !force) return hydratePromise
   state = { ...state, loading: true, syncError: '' }
   emit()

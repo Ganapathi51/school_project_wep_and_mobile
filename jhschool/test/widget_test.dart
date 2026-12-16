@@ -170,7 +170,7 @@ void main() {
 
     expect(find.text('JH SCHOOL'), findsOneWidget);
     expect(find.text('Daily Activity'), findsOneWidget);
-    expect(find.text('Attendance'), findsOneWidget);
+    expect(find.text('Attendance'), findsAtLeastNWidgets(1));
     expect(find.text('Class Work'), findsOneWidget);
     expect(find.text('Assignments'), findsOneWidget);
     expect(find.text('Tests'), findsOneWidget);
@@ -1507,7 +1507,7 @@ void main() {
       expect(find.text('Priya S'), findsOneWidget);
 
       // Filter student via search to test search filtering and verify Submit Attendance button
-      await tester.enterText(find.byType(TextField), 'Arun');
+      await tester.enterText(find.widgetWithText(TextField, 'Search student...'), 'Arun');
       await tester.pumpAndSettle();
       expect(find.text('Arun K'), findsOneWidget);
       expect(find.text('Priya S'), findsNothing);

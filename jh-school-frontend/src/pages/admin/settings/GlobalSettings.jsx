@@ -10,7 +10,16 @@ import {
   Save,
   Settings,
   SlidersHorizontal,
+  Trash2,
+  Upload,
+  Volume2,
 } from 'lucide-react'
+import {
+  NOTIFICATION_SOUND_PRESETS,
+  playNotificationSound,
+  readCustomAudioFile,
+  saveSoundSettings,
+} from '../../../lib/notificationSound'
 import {
   Field,
   Modal,
@@ -62,7 +71,34 @@ export function GlobalSettings() {
       return
     }
     saveGlobalSettings(form)
+    saveSoundSettings(
+      {
+        homeworkNotificationsEnabled: form.notifications !== false,
+        soundPreset: form.defaultHomeworkSoundPreset || 'warm_chime',
+        customSoundName: form.customNotificationSoundName || '',
+        customSoundData: form.customNotificationSoundData || '',
+      },
+      { applyAsDefault: true },
+    ).catch(() => {})
     toast.show('Global settings saved successfully')
+  }
+
+  const handleSoundUpload = async (event) => {
+    const file = event.target.files?.[0]
+    event.target.value = ''
+    if (!file) return
+    try {
+      const uploaded = await readCustomAudioFile(file)
+      setForm((prev) => ({
+        ...prev,
+        defaultHomeworkSoundPreset: 'custom',
+        customNotificationSoundName: uploaded.name,
+        customNotificationSoundData: uploaded.dataUrl,
+      }))
+      toast.show(`Loaded custom sound: ${uploaded.name}`)
+    } catch (err) {
+      toast.show(err?.message || 'Unable to load custom sound file', 'error')
+    }
   }
 
   const handleReset = () => {
@@ -211,6 +247,65 @@ export function GlobalSettings() {
             <select className={selectClass} value={form.paginationLimit} onChange={(e) => set('paginationLimit', e.target.value)}>
               {['5', '10', '25', '50', '100'].map((option) => <option key={option} value={option}>{option} records / page</option>)}
             </select>
+          </Field>
+          <Field label="Homework Notification Sound">
+            <div className="flex gap-2">
+              <select
+                className={selectClass}
+                value={form.defaultHomeworkSoundPreset || 'warm_chime'}
+                onChange={(e) => set('defaultHomeworkSoundPreset', e.target.value)}
+              >
+                {NOTIFICATION_SOUND_PRESETS.map((preset) => (
+                  <option key={preset.id} value={preset.id}>{preset.label}</option>
+                ))}
+              </select>
+              <button
+                type="button"
+                onClick={() =>
+                  playNotificationSound(
+                    {
+                      homeworkNotificationsEnabled: true,
+                      soundPreset: form.defaultHomeworkSoundPreset || 'warm_chime',
+                      customSoundName: form.customNotificationSoundName || '',
+                      customSoundData: form.customNotificationSoundData || '',
+                    },
+                    form.defaultHomeworkSoundPreset || 'warm_chime',
+                  )
+                }
+                className="inline-flex shrink-0 items-center gap-1 rounded-xl border border-slate-200 bg-white px-3 py-2 text-xs font-bold text-slate-700 hover:bg-slate-50"
+              >
+                <Volume2 className="h-3.5 w-3.5 text-emerald-700" /> Test
+              </button>
+            </div>
+          </Field>
+          <Field label="Custom Notification Audio (MP3, WAV, OGG - max 1 MB)">
+            <div className="flex flex-wrap items-center gap-2">
+              <label className="inline-flex cursor-pointer items-center gap-1.5 rounded-xl border border-dashed border-slate-300 bg-slate-50 px-3 py-2 text-xs font-semibold text-slate-700 hover:bg-slate-100">
+                <Upload className="h-3.5 w-3.5 text-emerald-700" />
+                <span>{form.customNotificationSoundName ? 'Replace Audio' : 'Upload Custom Sound'}</span>
+                <input type="file" accept="audio/*,.mp3,.wav,.ogg,.m4a,.aac" className="hidden" onChange={handleSoundUpload} />
+              </label>
+              {form.customNotificationSoundName && (
+                <div className="inline-flex items-center gap-2 rounded-lg border border-emerald-200 bg-emerald-50 px-2.5 py-1.5 text-[11px] font-semibold text-emerald-900">
+                  <span className="max-w-[160px] truncate">{form.customNotificationSoundName}</span>
+                  <button
+                    type="button"
+                    onClick={() =>
+                      setForm((prev) => ({
+                        ...prev,
+                        customNotificationSoundName: '',
+                        customNotificationSoundData: '',
+                        defaultHomeworkSoundPreset: prev.defaultHomeworkSoundPreset === 'custom' ? 'warm_chime' : prev.defaultHomeworkSoundPreset,
+                      }))
+                    }
+                    className="text-rose-600 hover:text-rose-700"
+                    title="Remove custom audio"
+                  >
+                    <Trash2 className="h-3.5 w-3.5" />
+                  </button>
+                </div>
+              )}
+            </div>
           </Field>
         </div>
       </SectionCard>

@@ -7,6 +7,7 @@ import 'package:jhschool/models/models.dart';
 import 'package:jhschool/state/app_state.dart';
 import 'package:jhschool/widgets/bouncy_touch_card.dart';
 import 'package:jhschool/widgets/notification_sheet.dart';
+import 'package:jhschool/widgets/student_details_popup.dart';
 
 class AdminStudentsScreen extends StatefulWidget {
   final AppState state;
@@ -1329,6 +1330,75 @@ class _AdminStudentsScreenState extends State<AdminStudentsScreen>
     );
   }
 
+  void _openStudentDetailsPopup(AdminStudentItem student) {
+    final rawRole = widget.state.authUser?.rawRole ?? widget.state.currentRole.name;
+    final isAdminRole = widget.state.currentRole == UserRole.admin;
+    showStudentDetailsPopup(
+      context,
+      initialName: student.name,
+      initialSubtitle: '${student.admissionNo} • ${student.className} - ${student.section}',
+      loadDetails: () async {
+        if (widget.state.hasApiSession) {
+          return widget.state.adminService.fetchStudentFullDetails(student.id);
+        }
+        return {
+          'viewerRole': rawRole,
+          'visibility': {
+            'profile': true,
+            'guardians': true,
+            'academics': true,
+            'attendance': true,
+            'fees': isAdminRole,
+            'documents': isAdminRole,
+            'idCard': true,
+            'adminMeta': isAdminRole,
+          },
+          'student': {
+            'id': student.id,
+            'name': student.name,
+            'admissionNo': student.admissionNo,
+            'class': student.className,
+            'section': student.section,
+            'gender': student.gender,
+            'dob': student.dob,
+            'contact': student.phone,
+            'email': student.email,
+            'presentAddress': student.address,
+            'status': student.status,
+            'studentPhoto': student.avatar,
+          },
+          'sections': {
+            'guardians': {
+              'primaryGuardian': student.parentName,
+              'emergencyPhone': student.phone,
+              'guardianAddress': student.address,
+            },
+            'academics': {
+              'academicYear': '2026-2027',
+              'className': student.className,
+              'section': student.section,
+            },
+            'attendance': {
+              'percentage': student.attendanceRate,
+              'totalWorkingDays': 100,
+              'daysPresent': student.attendanceRate.round(),
+              'daysAbsent': (100 - student.attendanceRate).round(),
+              'leaveDays': 0,
+            },
+            if (isAdminRole)
+              'fees': {
+                'feeStatus': student.feesStatus,
+                'totalFees': 0,
+                'totalDiscount': 0,
+                'paidAmount': 0,
+                'pendingAmount': 0,
+              },
+          },
+        };
+      },
+    );
+  }
+
   /// Individual Student Card in the list with checkbox, avatar, ID pill, and active status
   Widget _buildStudentCard(AdminStudentItem student) {
     final isChecked = _selectedStudentIds.contains(student.id);
@@ -1336,10 +1406,14 @@ class _AdminStudentsScreenState extends State<AdminStudentsScreen>
     return BouncyTouchCard(
       onTap: () {
         HapticFeedback.lightImpact();
-        setState(() {
-          _selectedStudent = student;
-          _activeDetailTab = 'Profile';
-        });
+        if (widget.state.hasApiSession) {
+          _openStudentDetailsPopup(student);
+        } else {
+          setState(() {
+            _selectedStudent = student;
+            _activeDetailTab = 'Profile';
+          });
+        }
       },
       child: Container(
         padding: EdgeInsets.symmetric(horizontal: 12.w, vertical: 11.h),
@@ -1514,7 +1588,22 @@ class _AdminStudentsScreenState extends State<AdminStudentsScreen>
                       ],
                     ),
                   ),
-                  SizedBox(width: 6.w),
+                  SizedBox(width: 4.w),
+                  IconButton(
+                    padding: EdgeInsets.zero,
+                    constraints: const BoxConstraints(),
+                    tooltip: 'Role-Scoped Details Popup',
+                    onPressed: () {
+                      HapticFeedback.lightImpact();
+                      _openStudentDetailsPopup(student);
+                    },
+                    icon: Icon(
+                      Icons.visibility_outlined,
+                      size: 16.sp,
+                      color: const Color(0xFF1D4ED8),
+                    ),
+                  ),
+                  SizedBox(width: 4.w),
                   Icon(
                     Icons.arrow_forward_ios_rounded,
                     size: 13.sp,

@@ -28,6 +28,7 @@ import {
   LayoutGrid,
   LogOut,
   Menu,
+  Music,
   Package,
   PanelLeftClose,
   PanelLeftOpen,
@@ -37,12 +38,23 @@ import {
   Search,
   Settings,
   ShoppingCart,
+  Upload,
   User,
   UserCheck,
   UserPlus,
   Users,
+  Volume2,
   X,
 } from 'lucide-react'
+import {
+  DEFAULT_SOUND_SETTINGS,
+  NOTIFICATION_SOUND_PRESETS,
+  fetchSoundSettings,
+  getCachedSoundSettings,
+  playNotificationSound,
+  readCustomAudioFile,
+  saveSoundSettings,
+} from '../../lib/notificationSound'
 import {
   academicSessions,
   adminBranches,
@@ -99,12 +111,12 @@ const SIDEBAR_GROUPS = [
   {
     id: 'campus',
     label: 'Attendance & Campus',
-    ids: ['attendance', 'qr_attendance', 'daily_activities', 'events', 'supervision'],
+    ids: ['attendance', 'qr_attendance', 'daily_activities', 'incidents', 'property_maintenance', 'events', 'supervision', 'staff_duties'],
   },
   {
     id: 'finance',
     label: 'Finance & Assets',
-    ids: ['student_accounting', 'office_accounting', 'inventory', 'cards'],
+    ids: ['student_accounting', 'office_accounting', 'salary', 'inventory', 'cards'],
   },
   {
     id: 'admin',
@@ -207,7 +219,15 @@ export function AdminLayout() {
   }, [sessionOptions, selectedSession])
   const [userDropdownOpen, setUserDropdownOpen] = useState(false)
   const [notificationsOpen, setNotificationsOpen] = useState(false)
+  const [soundPanelOpen, setSoundPanelOpen] = useState(false)
   const [notifications, setNotifications] = useState([])
+  const [soundSettings, setSoundSettings] = useState(() => getCachedSoundSettings())
+  const [soundStatusMsg, setSoundStatusMsg] = useState('')
+  const [homeworkAlertToast, setHomeworkAlertToast] = useState(null)
+  const seenServerNotifIdsRef = useRef(new Set())
+  const hasLoadedNotifsRef = useRef(false)
+  const soundSettingsRef = useRef(soundSettings)
+  soundSettingsRef.current = soundSettings
   const navigate = useNavigate()
   const location = useLocation()
   const sidebarRef = useRef(null)
@@ -280,101 +300,224 @@ export function AdminLayout() {
   useEffect(() => {
     if (authStatus !== 'authenticated' || !currentUser?.role) return undefined
     let active = true
-    const role = currentUser.role
-    const isAdminOrOwner = role === 'super_admin' || role === 'admin'
-    const branchParam = encodeURIComponent(selectedBranch || 'all')
 
-    const canFetchSummary = isAdminOrOwner && (
-      canAccessModule(currentUser, 'reports') ||
-      canAccessModule(currentUser, 'dashboard') ||
-      canAccessModule(currentUser, 'student_accounting') ||
-      canAccessModule(currentUser, 'office_accounting')
-    )
-    const canViewEvents = canAccessModule(currentUser, 'events')
-    const canViewDocuments = isAdminOrOwner && canAccessModule(currentUser, 'documents')
-
-    Promise.all([
-      canFetchSummary
-        ? fetch(`/api/reports/summary?branch=${branchParam}`, { credentials: 'same-origin' })
-            .then((r) => (r.ok ? r.json() : null))
-            .catch(() => null)
-        : Promise.resolve(null),
-      canViewEvents
-        ? fetch('/api/events/bootstrap', { credentials: 'same-origin' })
-            .then((r) => (r.ok ? r.json() : null))
-            .catch(() => null)
-        : Promise.resolve(null),
-      canViewDocuments
-        ? fetch(`/api/documents/summary?branch=${branchParam}`, { credentials: 'same-origin' })
-            .then((r) => (r.ok ? r.json() : null))
-            .catch(() => null)
-        : Promise.resolve(null),
-    ]).then(([summary, eventsRes, docSummary]) => {
-      if (!active) return
-      const liveNotes = []
-      const pendingAdm = Number(summary?.students?.totals?.pendingAdmissions || 0)
-      const pendingInv = Number(summary?.fees?.totals?.invoices || 0)
-      const feeRate = summary?.fees?.totals?.rate
-      const expiredDocs = Number(docSummary?.expired || 0)
-      const dueSoonDocs = Number(docSummary?.dueSoon || 0)
-
-      if (expiredDocs > 0) {
-        liveNotes.push({
-          id: 'doc-expired',
-          title: `${expiredDocs} Expired School Document${expiredDocs === 1 ? '' : 's'} — Must Renew`,
-          time: 'Urgent Renewal Required',
-          unread: true,
-          link: '/admin/documents/school',
-        })
-      }
-      if (dueSoonDocs > 0) {
-        liveNotes.push({
-          id: 'doc-expiring',
-          title: `${dueSoonDocs} School Document${dueSoonDocs === 1 ? '' : 's'} Expiring Soon`,
-          time: '1M / 1W / 1D Reminder',
-          unread: true,
-          link: '/admin/documents/school',
-        })
-      }
-
-      if (isAdminOrOwner && pendingAdm > 0 && canAccessModule(currentUser, 'admission')) {
-        liveNotes.push({
-          id: 'adm-pending',
-          title: `${pendingAdm} Online Admission${pendingAdm === 1 ? '' : 's'} Pending Review`,
-          time: 'Live Queue',
-          unread: true,
-          link: '/admin/admissions',
-        })
-      }
-      if (isAdminOrOwner && pendingInv > 0 && canAccessModule(currentUser, 'student_accounting')) {
-        liveNotes.push({
-          id: 'fee-due',
-          title: `${pendingInv} Fee Invoice${pendingInv === 1 ? '' : 's'} Awaiting Settlement`,
-          time: `Collection ${Number(feeRate || 0).toFixed(1)}%`,
-          unread: true,
-          link: '/admin/student-accounting/due-fees-invoice',
-        })
-      }
-
-      const rawEvents = Array.isArray(eventsRes?.events) ? eventsRes.events : []
-      const scopedEvents = rawEvents.filter(
-        (ev) => !selectedBranch || selectedBranch === 'all' || String(ev.branchId || '') === String(selectedBranch),
-      )
-      scopedEvents.slice(0, 2).forEach((ev, idx) => {
-        liveNotes.push({
-          id: `ev-${ev.id || idx}`,
-          title: ev.name || 'Campus Event Scheduled',
-          time: ev.startDate || ev.date || 'Upcoming',
-          unread: idx === 0 && liveNotes.length === 0,
-          link: '/admin/events',
-        })
-      })
-
-      setNotifications(liveNotes)
+    fetchSoundSettings().then((cfg) => {
+      if (active && cfg) setSoundSettings(cfg)
     })
 
-    return () => { active = false }
+    const onSoundChanged = (event) => {
+      if (event?.detail && active) {
+        setSoundSettings({ ...DEFAULT_SOUND_SETTINGS, ...event.detail })
+      }
+    }
+    window.addEventListener('jh-sound-settings-changed', onSoundChanged)
+
+    const loadAllNotifications = (isPoll = false) => {
+      const role = currentUser.role
+      const isAdminOrOwner = role === 'super_admin' || role === 'admin'
+      const branchParam = encodeURIComponent(selectedBranch || 'all')
+
+      const canFetchSummary = isAdminOrOwner && (
+        canAccessModule(currentUser, 'reports') ||
+        canAccessModule(currentUser, 'dashboard') ||
+        canAccessModule(currentUser, 'student_accounting') ||
+        canAccessModule(currentUser, 'office_accounting')
+      )
+      const canViewEvents = canAccessModule(currentUser, 'events')
+      const canViewDocuments = isAdminOrOwner && canAccessModule(currentUser, 'documents')
+
+      Promise.all([
+        fetch(`/api/notifications?branchId=${branchParam}`, { credentials: 'same-origin' })
+          .then((r) => (r.ok ? r.json() : null))
+          .catch(() => null),
+        canFetchSummary
+          ? fetch(`/api/reports/summary?branch=${branchParam}`, { credentials: 'same-origin' })
+              .then((r) => (r.ok ? r.json() : null))
+              .catch(() => null)
+          : Promise.resolve(null),
+        canViewEvents
+          ? fetch('/api/events/bootstrap', { credentials: 'same-origin' })
+              .then((r) => (r.ok ? r.json() : null))
+              .catch(() => null)
+          : Promise.resolve(null),
+        canViewDocuments
+          ? fetch(`/api/documents/summary?branch=${branchParam}`, { credentials: 'same-origin' })
+              .then((r) => (r.ok ? r.json() : null))
+              .catch(() => null)
+          : Promise.resolve(null),
+      ]).then(([notifRes, summary, eventsRes, docSummary]) => {
+        if (!active) return
+        const serverRows = Array.isArray(notifRes?.notifications) ? notifRes.notifications : []
+
+        if (hasLoadedNotifsRef.current || isPoll) {
+          const newlyArrivedHomework = serverRows.filter(
+            (row) => row?.type === 'homework' && !row?.isRead && !seenServerNotifIdsRef.current.has(String(row.id)),
+          )
+          if (newlyArrivedHomework.length > 0) {
+            const firstHw = newlyArrivedHomework[0]
+            playNotificationSound(soundSettingsRef.current)
+            setHomeworkAlertToast({
+              title: firstHw.title || 'New Homework Assigned',
+              message: firstHw.message || '',
+            })
+            setTimeout(() => {
+              setHomeworkAlertToast((prev) => (prev?.title === (firstHw.title || 'New Homework Assigned') ? null : prev))
+            }, 5000)
+          }
+        }
+        serverRows.forEach((row) => {
+          if (row?.id) seenServerNotifIdsRef.current.add(String(row.id))
+        })
+        hasLoadedNotifsRef.current = true
+
+        const liveNotes = serverRows.map((row) => ({
+          id: String(row.id),
+          serverId: String(row.id),
+          type: String(row.type || 'notice'),
+          title: row.title || 'School Notification',
+          message: row.message || '',
+          time: row.time || 'Just now',
+          unread: !row.isRead,
+          link: row.type === 'homework'
+            ? '/admin/homework/daily-board'
+            : (row.type === 'fee'
+                ? '/admin/student-accounting/due-fees-invoice'
+                : (row.type === 'document' ? '/admin/documents/school' : '/admin/dashboard')),
+        }))
+
+        const pendingAdm = Number(summary?.students?.totals?.pendingAdmissions || 0)
+        const pendingInv = Number(summary?.fees?.totals?.invoices || 0)
+        const feeRate = summary?.fees?.totals?.rate
+        const expiredDocs = Number(docSummary?.expired || 0)
+        const dueSoonDocs = Number(docSummary?.dueSoon || 0)
+
+        if (expiredDocs > 0) {
+          liveNotes.push({
+            id: 'doc-expired',
+            type: 'document',
+            title: `${expiredDocs} Expired School Document${expiredDocs === 1 ? '' : 's'} — Must Renew`,
+            time: 'Urgent Renewal Required',
+            unread: true,
+            link: '/admin/documents/school',
+          })
+        }
+        if (dueSoonDocs > 0) {
+          liveNotes.push({
+            id: 'doc-expiring',
+            type: 'document',
+            title: `${dueSoonDocs} School Document${dueSoonDocs === 1 ? '' : 's'} Expiring Soon`,
+            time: '1M / 1W / 1D Reminder',
+            unread: true,
+            link: '/admin/documents/school',
+          })
+        }
+
+        if (isAdminOrOwner && pendingAdm > 0 && canAccessModule(currentUser, 'admission')) {
+          liveNotes.push({
+            id: 'adm-pending',
+            type: 'admission',
+            title: `${pendingAdm} Online Admission${pendingAdm === 1 ? '' : 's'} Pending Review`,
+            time: 'Live Queue',
+            unread: true,
+            link: '/admin/admissions',
+          })
+        }
+        if (isAdminOrOwner && pendingInv > 0 && canAccessModule(currentUser, 'student_accounting')) {
+          liveNotes.push({
+            id: 'fee-due',
+            type: 'fee',
+            title: `${pendingInv} Fee Invoice${pendingInv === 1 ? '' : 's'} Awaiting Settlement`,
+            time: `Collection ${Number(feeRate || 0).toFixed(1)}%`,
+            unread: true,
+            link: '/admin/student-accounting/due-fees-invoice',
+          })
+        }
+
+        const rawEvents = Array.isArray(eventsRes?.events) ? eventsRes.events : []
+        const scopedEvents = rawEvents.filter(
+          (ev) => !selectedBranch || selectedBranch === 'all' || String(ev.branchId || '') === String(selectedBranch),
+        )
+        scopedEvents.slice(0, 2).forEach((ev, idx) => {
+          liveNotes.push({
+            id: `ev-${ev.id || idx}`,
+            type: 'event',
+            title: ev.name || 'Campus Event Scheduled',
+            time: ev.startDate || ev.date || 'Upcoming',
+            unread: idx === 0 && liveNotes.length === 0,
+            link: '/admin/events',
+          })
+        })
+
+        setNotifications(liveNotes)
+      })
+    }
+
+    loadAllNotifications(false)
+    const onRefreshSignal = () => loadAllNotifications(true)
+    window.addEventListener('jh-notifications-refresh', onRefreshSignal)
+    const pollTimer = window.setInterval(() => loadAllNotifications(true), 15000)
+
+    return () => {
+      active = false
+      window.removeEventListener('jh-sound-settings-changed', onSoundChanged)
+      window.removeEventListener('jh-notifications-refresh', onRefreshSignal)
+      window.clearInterval(pollTimer)
+    }
   }, [authStatus, currentUser, selectedBranch])
+
+  const handleMarkNotificationRead = (note) => {
+    setNotifications((prev) => prev.map((n) => (n.id === note.id ? { ...n, unread: false } : n)))
+    if (note?.serverId) {
+      fetch(`/api/notifications/${encodeURIComponent(note.serverId)}/read`, {
+        method: 'POST',
+        credentials: 'same-origin',
+      }).catch(() => {})
+    }
+  }
+
+  const handleMarkAllNotificationsRead = () => {
+    const unreadServerIds = notifications.filter((n) => n.unread && n.serverId).map((n) => n.serverId)
+    setNotifications((prev) => prev.map((n) => ({ ...n, unread: false })))
+    unreadServerIds.forEach((id) => {
+      fetch(`/api/notifications/${encodeURIComponent(id)}/read`, {
+        method: 'POST',
+        credentials: 'same-origin',
+      }).catch(() => {})
+    })
+  }
+
+  const handleSoundSettingUpdate = async (patch) => {
+    const next = { ...soundSettings, ...patch }
+    setSoundSettings(next)
+    try {
+      const saved = await saveSoundSettings(next)
+      setSoundSettings(saved)
+      setSoundStatusMsg('Notification sound saved')
+      setTimeout(() => setSoundStatusMsg(''), 2500)
+    } catch (err) {
+      setSoundStatusMsg(err?.message || 'Unable to save sound')
+    }
+  }
+
+  const handleCustomSoundUpload = async (event) => {
+    const file = event.target.files?.[0]
+    event.target.value = ''
+    if (!file) return
+    try {
+      const uploaded = await readCustomAudioFile(file)
+      const next = {
+        ...soundSettings,
+        soundPreset: 'custom',
+        customSoundName: uploaded.name,
+        customSoundMime: uploaded.mime,
+        customSoundData: uploaded.dataUrl,
+      }
+      await handleSoundSettingUpdate(next)
+      playNotificationSound(next, 'custom')
+    } catch (err) {
+      setSoundStatusMsg(err?.message || 'Unable to read audio file')
+    }
+  }
 
   useEffect(() => {
     if (authStatus === 'authenticated' && currentUser && location.pathname === '/admin/dashboard' && !canAccessRoute(currentUser, '/admin/dashboard')) {
@@ -484,6 +627,8 @@ export function AdminLayout() {
     const unassigned = fullLiveMenuStructure.filter((m) => !assignedIds.has(m.id))
 
     const filterMenu = (menu) => {
+      if (menu.id === 'staff_duties' && canAccessModule(currentUser, 'employee')) return false
+      if (menu.id === 'salary' && canAccessModule(currentUser, 'employee')) return false
       if (!canAccessModule(currentUser, menu.id)) return false
       if (!query) return true
       const matchTitle = menu.title.toLowerCase().includes(query)
@@ -537,6 +682,29 @@ export function AdminLayout() {
 
   return (
     <div className="admin-portal flex h-dvh overflow-hidden bg-[#F4F7FB] text-slate-800 font-sans">
+      {homeworkAlertToast && (
+        <div className="fixed top-4 right-4 z-[80] max-w-sm rounded-2xl border border-emerald-200 bg-white px-4 py-3 shadow-xl animate-modal-pop">
+          <div className="flex items-start gap-2.5">
+            <div className="flex h-8 w-8 shrink-0 items-center justify-center rounded-xl bg-emerald-50 text-emerald-700">
+              <Bell className="h-4 w-4" />
+            </div>
+            <div className="min-w-0 flex-1">
+              <p className="text-xs font-bold text-slate-900">{homeworkAlertToast.title}</p>
+              {homeworkAlertToast.message && (
+                <p className="mt-0.5 text-[11px] text-slate-600 line-clamp-2">{homeworkAlertToast.message}</p>
+              )}
+            </div>
+            <button
+              type="button"
+              onClick={() => setHomeworkAlertToast(null)}
+              className="rounded-lg p-1 text-slate-400 hover:bg-slate-100"
+              aria-label="Dismiss notification"
+            >
+              <X className="h-3.5 w-3.5" />
+            </button>
+          </div>
+        </div>
+      )}
       {sidebarOpen && (
         <div
           className="fixed inset-0 z-40 bg-slate-900/40 backdrop-blur-xs lg:hidden"
@@ -974,7 +1142,7 @@ export function AdminLayout() {
                     className="fixed inset-0 z-40"
                     onClick={() => setNotificationsOpen(false)}
                   />
-                  <div className="absolute right-0 mt-2 w-72 sm:w-80 rounded-2xl border border-slate-200 bg-white p-2.5 shadow-xl z-50 animate-modal-pop">
+                  <div className="absolute right-0 mt-2 w-80 sm:w-96 rounded-2xl border border-slate-200 bg-white p-2.5 shadow-xl z-50 animate-modal-pop">
                     <div className="flex items-center justify-between border-b border-slate-100 pb-2 px-1.5">
                       <div className="flex items-center gap-2">
                         <span className="text-xs font-bold text-slate-900">Notifications</span>
@@ -984,16 +1152,90 @@ export function AdminLayout() {
                           </span>
                         )}
                       </div>
-                      <button
-                        type="button"
-                        onClick={() =>
-                          setNotifications((prev) => prev.map((n) => ({ ...n, unread: false })))
-                        }
-                        className="text-[11px] font-semibold text-[#1765B5] hover:underline cursor-pointer"
-                      >
-                        Mark all read
-                      </button>
+                      <div className="flex items-center gap-2">
+                        <button
+                          type="button"
+                          onClick={() => setSoundPanelOpen((prev) => !prev)}
+                          className={cn(
+                            'inline-flex items-center gap-1 rounded-lg border px-2 py-1 text-[10.5px] font-semibold transition-colors cursor-pointer',
+                            soundPanelOpen
+                              ? 'border-[#1765B5] bg-blue-50 text-[#1765B5]'
+                              : 'border-slate-200 text-slate-600 hover:bg-slate-50',
+                          )}
+                          title="Configure Custom Notification Sound"
+                        >
+                          <Volume2 className="h-3 w-3" />
+                          <span>Sound</span>
+                        </button>
+                        <button
+                          type="button"
+                          onClick={handleMarkAllNotificationsRead}
+                          className="text-[11px] font-semibold text-[#1765B5] hover:underline cursor-pointer"
+                        >
+                          Mark all read
+                        </button>
+                      </div>
                     </div>
+
+                    {soundPanelOpen && (
+                      <div className="my-2 rounded-xl border border-blue-100 bg-slate-50 p-2.5 space-y-2 text-[11px]">
+                        <div className="flex items-center justify-between">
+                          <span className="font-bold text-slate-800 flex items-center gap-1.5">
+                            <Music className="h-3.5 w-3.5 text-[#1765B5]" /> Homework Alert Sound
+                          </span>
+                          <label className="flex items-center gap-1.5 cursor-pointer text-slate-700 font-semibold">
+                            <input
+                              type="checkbox"
+                              checked={soundSettings.homeworkNotificationsEnabled !== false}
+                              onChange={(e) => handleSoundSettingUpdate({ homeworkNotificationsEnabled: e.target.checked })}
+                            />
+                            <span>Enabled</span>
+                          </label>
+                        </div>
+                        <div className="flex items-center gap-1.5">
+                          <select
+                            value={soundSettings.soundPreset || 'warm_chime'}
+                            onChange={(e) => {
+                              const nextPreset = e.target.value
+                              handleSoundSettingUpdate({ soundPreset: nextPreset })
+                              playNotificationSound({ ...soundSettings, soundPreset: nextPreset }, nextPreset)
+                            }}
+                            className="flex-1 rounded-lg border border-slate-200 bg-white px-2 py-1.5 text-[11px] font-medium text-slate-800 focus:border-[#1765B5] focus:outline-none"
+                          >
+                            {NOTIFICATION_SOUND_PRESETS.map((preset) => (
+                              <option key={preset.id} value={preset.id}>{preset.label}</option>
+                            ))}
+                          </select>
+                          <button
+                            type="button"
+                            onClick={() => playNotificationSound(soundSettings, soundSettings.soundPreset || 'warm_chime')}
+                            className="inline-flex items-center gap-1 rounded-lg border border-slate-200 bg-white px-2.5 py-1.5 font-semibold text-slate-700 hover:bg-slate-100 cursor-pointer"
+                          >
+                            <Volume2 className="h-3 w-3 text-[#1765B5]" /> Test
+                          </button>
+                        </div>
+                        <div className="flex items-center justify-between gap-2">
+                          <label className="inline-flex cursor-pointer items-center gap-1.5 rounded-lg border border-dashed border-slate-300 bg-white px-2.5 py-1 font-semibold text-slate-700 hover:bg-slate-100">
+                            <Upload className="h-3 w-3 text-[#1765B5]" />
+                            <span>{soundSettings.customSoundName ? 'Change Custom Audio' : 'Upload Custom Sound'}</span>
+                            <input
+                              type="file"
+                              accept="audio/*,.mp3,.wav,.ogg,.m4a,.aac"
+                              className="hidden"
+                              onChange={handleCustomSoundUpload}
+                            />
+                          </label>
+                          {soundSettings.customSoundName && (
+                            <span className="truncate text-[10px] text-emerald-700 font-semibold max-w-[130px]" title={soundSettings.customSoundName}>
+                              {soundSettings.customSoundName}
+                            </span>
+                          )}
+                        </div>
+                        {soundStatusMsg && (
+                          <div className="text-[10px] font-semibold text-emerald-700">{soundStatusMsg}</div>
+                        )}
+                      </div>
+                    )}
 
                     <div className="divide-y divide-slate-100 py-1 max-h-64 overflow-y-auto">
                       {notifications.length === 0 ? (
@@ -1005,7 +1247,10 @@ export function AdminLayout() {
                           <Link
                             key={n.id}
                             to={n.link}
-                            onClick={() => setNotificationsOpen(false)}
+                            onClick={() => {
+                              handleMarkNotificationRead(n)
+                              setNotificationsOpen(false)
+                            }}
                             className={cn(
                               'block p-2.5 rounded-xl text-xs transition-colors hover:bg-slate-50',
                               n.unread ? 'bg-blue-50/40 font-semibold' : 'text-slate-600',
@@ -1015,6 +1260,9 @@ export function AdminLayout() {
                               <span className="text-slate-800 text-xs leading-snug">{n.title}</span>
                               {n.unread && <span className="h-2 w-2 rounded-full bg-[#1765B5] mt-1 shrink-0" />}
                             </div>
+                            {n.message && (
+                              <p className="text-[11px] text-slate-500 mt-0.5 font-normal line-clamp-2">{n.message}</p>
+                            )}
                             <span className="text-[10.5px] text-slate-400 mt-1 block font-normal">{n.time}</span>
                           </Link>
                         ))

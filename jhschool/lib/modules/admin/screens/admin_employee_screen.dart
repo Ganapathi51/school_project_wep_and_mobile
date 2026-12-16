@@ -14,8 +14,27 @@ class AdminEmployeeScreen extends StatefulWidget {
 }
 
 class _AdminEmployeeScreenState extends State<AdminEmployeeScreen> {
+  int _activeSection = 0; // 0: Staff Directory, 1: Staff Duties
   int _selectedDept = 0; // 0: All, 1: Teaching, 2: Admin, 3: Support, 4: Transport
   bool _apiLoaded = false;
+  bool _dutiesEnabled = true;
+  bool _canToggleDuties = false;
+  List<Map<String, dynamic>> _duties = [
+    {
+      'id': 'DUTY-SAMPLE-1',
+      'employeeId': 'EMP-T01',
+      'employeeName': 'Mohamed Rafiq',
+      'title': 'Morning Assembly Supervision',
+      'dutyType': 'Morning Assembly',
+      'priority': 'High',
+      'dueDate': 'Today',
+      'timeSlot': '08:15 AM - 08:45 AM',
+      'description': 'Coordinate student line-up and morning announcements.',
+      'status': 'Pending',
+      'assignedBy': 'Super Admin',
+    },
+  ];
+  List<Map<String, dynamic>> _dutyEmployees = [];
 
   List<Map<String, dynamic>> _employees = [
     {
@@ -90,6 +109,88 @@ class _AdminEmployeeScreenState extends State<AdminEmployeeScreen> {
   void initState() {
     super.initState();
     _loadLiveEmployees();
+    _loadLiveDuties();
+  }
+
+  Future<void> _loadLiveDuties() async {
+    if (!widget.state.hasApiSession) return;
+    try {
+      final data = await widget.state.adminService.fetchStaffDutiesBootstrap(
+        branchId: widget.state.activeBranchId,
+      );
+      if (!mounted) return;
+      setState(() {
+        _dutiesEnabled = data['enabled'] != false;
+        _canToggleDuties = data['canToggleFeature'] == true || widget.state.isSuperAdmin;
+        _duties = ((data['duties'] as List?) ?? const [])
+            .whereType<Map<String, dynamic>>()
+            .toList();
+        _dutyEmployees = ((data['employees'] as List?) ?? const [])
+            .whereType<Map<String, dynamic>>()
+            .toList();
+      });
+    } catch (_) {}
+  }
+
+  Future<void> _toggleDutiesFeature(bool next) async {
+    if (!widget.state.isSuperAdmin) return;
+    if (widget.state.hasApiSession) {
+      try {
+        await widget.state.adminService.setStaffDutiesEnabled(next);
+        await _loadLiveDuties();
+      } catch (e) {
+        if (!mounted) return;
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(content: Text('Failed to update Staff Duties: $e')),
+        );
+        return;
+      }
+    } else {
+      setState(() => _dutiesEnabled = next);
+    }
+    if (!mounted) return;
+    ScaffoldMessenger.of(context).showSnackBar(
+      SnackBar(
+        content: Text(next ? 'Staff Duties feature enabled by Super Admin' : 'Staff Duties feature disabled by Super Admin'),
+        behavior: SnackBarBehavior.floating,
+      ),
+    );
+  }
+
+  Future<void> _cycleDutyStatus(Map<String, dynamic> duty) async {
+    final cur = (duty['status'] ?? 'Pending').toString();
+    final next = cur == 'Pending'
+        ? 'In Progress'
+        : (cur == 'In Progress' ? 'Completed' : 'Pending');
+    if (widget.state.hasApiSession) {
+      try {
+        await widget.state.adminService.updateStaffDuty(
+          (duty['id'] ?? '').toString(),
+          {'status': next},
+        );
+      } catch (e) {
+        if (!mounted) return;
+        ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text('Error: $e')));
+        return;
+      }
+    }
+    if (!mounted) return;
+    setState(() => duty['status'] = next);
+  }
+
+  Future<void> _deleteDuty(Map<String, dynamic> duty) async {
+    final id = (duty['id'] ?? '').toString();
+    if (widget.state.hasApiSession) {
+      try {
+        await widget.state.adminService.deleteStaffDuty(id);
+      } catch (e) {
+        if (!mounted) return;
+        ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text('Error: $e')));
+        return;
+      }
+    }
+    if (!mounted) return;
+    setState(() => _duties.removeWhere((d) => (d['id'] ?? '').toString() == id));
   }
 
   Future<void> _loadLiveEmployees() async {
@@ -162,60 +263,66 @@ class _AdminEmployeeScreenState extends State<AdminEmployeeScreen> {
                 child: Column(
                   crossAxisAlignment: CrossAxisAlignment.start,
                   children: [
-                    _buildMetricsOverview(),
+                    _buildSectionToggle(),
                     SizedBox(height: 14.h),
-                    SingleChildScrollView(
-                      scrollDirection: Axis.horizontal,
-                      physics: const BouncingScrollPhysics(),
-                      child: Row(
-                        children: List.generate(depts.length, (idx) {
-                          final isSelected = _selectedDept == idx;
-                          return Padding(
-                            padding: EdgeInsets.only(right: 8.w),
-                            child: GestureDetector(
-                              onTap: () {
-                                HapticFeedback.selectionClick();
-                                setState(() => _selectedDept = idx);
-                              },
-                              child: Container(
-                                padding: EdgeInsets.symmetric(horizontal: 12.w, vertical: 8.h),
-                                decoration: BoxDecoration(
-                                  color: isSelected ? const Color(0xFF1D4ED8) : Colors.white,
-                                  borderRadius: BorderRadius.circular(12.r),
-                                  border: Border.all(color: isSelected ? const Color(0xFF1D4ED8) : const Color(0xFFCBD5E1)),
-                                ),
-                                child: Text(
-                                  depts[idx],
-                                  style: GoogleFonts.inter(
-                                    fontSize: 11.5.sp,
-                                    fontWeight: isSelected ? FontWeight.w800 : FontWeight.w600,
-                                    color: isSelected ? Colors.white : const Color(0xFF475569),
+                    if (_activeSection == 0) ...[
+                      _buildMetricsOverview(),
+                      SizedBox(height: 14.h),
+                      SingleChildScrollView(
+                        scrollDirection: Axis.horizontal,
+                        physics: const BouncingScrollPhysics(),
+                        child: Row(
+                          children: List.generate(depts.length, (idx) {
+                            final isSelected = _selectedDept == idx;
+                            return Padding(
+                              padding: EdgeInsets.only(right: 8.w),
+                              child: GestureDetector(
+                                onTap: () {
+                                  HapticFeedback.selectionClick();
+                                  setState(() => _selectedDept = idx);
+                                },
+                                child: Container(
+                                  padding: EdgeInsets.symmetric(horizontal: 12.w, vertical: 8.h),
+                                  decoration: BoxDecoration(
+                                    color: isSelected ? const Color(0xFF1D4ED8) : Colors.white,
+                                    borderRadius: BorderRadius.circular(12.r),
+                                    border: Border.all(color: isSelected ? const Color(0xFF1D4ED8) : const Color(0xFFCBD5E1)),
+                                  ),
+                                  child: Text(
+                                    depts[idx],
+                                    style: GoogleFonts.inter(
+                                      fontSize: 11.5.sp,
+                                      fontWeight: isSelected ? FontWeight.w800 : FontWeight.w600,
+                                      color: isSelected ? Colors.white : const Color(0xFF475569),
+                                    ),
                                   ),
                                 ),
                               ),
-                            ),
-                          );
-                        }),
+                            );
+                          }),
+                        ),
                       ),
-                    ),
-                    SizedBox(height: 14.h),
-                    Row(
-                      mainAxisAlignment: MainAxisAlignment.spaceBetween,
-                      children: [
-                        Flexible(
-                          child: Text(
-                            'Staff Members (${filtered.length})',
-                            style: GoogleFonts.inter(fontSize: 15.sp, fontWeight: FontWeight.w800, color: const Color(0xFF0F172A)),
+                      SizedBox(height: 14.h),
+                      Row(
+                        mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                        children: [
+                          Flexible(
+                            child: Text(
+                              'Staff Members (${filtered.length})',
+                              style: GoogleFonts.inter(fontSize: 15.sp, fontWeight: FontWeight.w800, color: const Color(0xFF0F172A)),
+                            ),
                           ),
-                        ),
-                        Text(
-                          'Payroll May 2026',
-                          style: GoogleFonts.inter(fontSize: 11.5.sp, fontWeight: FontWeight.w600, color: const Color(0xFF059669)),
-                        ),
-                      ],
-                    ),
-                    SizedBox(height: 10.h),
-                    ...filtered.map((e) => _buildEmployeeCard(e)),
+                          Text(
+                            'Payroll May 2026',
+                            style: GoogleFonts.inter(fontSize: 11.5.sp, fontWeight: FontWeight.w600, color: const Color(0xFF059669)),
+                          ),
+                        ],
+                      ),
+                      SizedBox(height: 10.h),
+                      ...filtered.map((e) => _buildEmployeeCard(e)),
+                    ] else ...[
+                      _buildStaffDutiesSection(),
+                    ],
                     SizedBox(height: 24.h),
                   ],
                 ),
@@ -225,11 +332,18 @@ class _AdminEmployeeScreenState extends State<AdminEmployeeScreen> {
         ),
       ),
       floatingActionButton: FloatingActionButton.extended(
-        onPressed: () => _showAddEmployeeModal(context),
-        backgroundColor: const Color(0xFF1D4ED8),
+        onPressed: _activeSection == 1
+            ? (_dutiesEnabled ? () => _showAssignDutyModal(context) : null)
+            : () => _showAddEmployeeModal(context),
+        backgroundColor: (_activeSection == 1 && !_dutiesEnabled)
+            ? const Color(0xFF94A3B8)
+            : const Color(0xFF1D4ED8),
         foregroundColor: Colors.white,
-        icon: const Icon(Icons.person_add_alt_1_rounded),
-        label: Text('Add Employee', style: GoogleFonts.inter(fontWeight: FontWeight.w800, fontSize: 13.sp)),
+        icon: Icon(_activeSection == 1 ? Icons.assignment_add : Icons.person_add_alt_1_rounded),
+        label: Text(
+          _activeSection == 1 ? 'Assign Duty' : 'Add Employee',
+          style: GoogleFonts.inter(fontWeight: FontWeight.w800, fontSize: 13.sp),
+        ),
       ),
     );
   }
@@ -546,6 +660,386 @@ class _AdminEmployeeScreenState extends State<AdminEmployeeScreen> {
                 ),
               ),
             ],
+          ),
+        ),
+      ),
+    );
+  }
+
+  Widget _buildSectionToggle() {
+    return Container(
+      padding: EdgeInsets.all(4.w),
+      decoration: BoxDecoration(
+        color: Colors.white,
+        borderRadius: BorderRadius.circular(14.r),
+        border: Border.all(color: const Color(0xFFE2E8F0)),
+      ),
+      child: Row(
+        children: [
+          Expanded(
+            child: GestureDetector(
+              onTap: () => setState(() => _activeSection = 0),
+              child: Container(
+                padding: EdgeInsets.symmetric(vertical: 9.h),
+                decoration: BoxDecoration(
+                  color: _activeSection == 0 ? const Color(0xFF1D4ED8) : Colors.transparent,
+                  borderRadius: BorderRadius.circular(10.r),
+                ),
+                child: Center(
+                  child: Text(
+                    'Staff Directory',
+                    style: GoogleFonts.inter(
+                      fontSize: 12.5.sp,
+                      fontWeight: FontWeight.w800,
+                      color: _activeSection == 0 ? Colors.white : const Color(0xFF475569),
+                    ),
+                  ),
+                ),
+              ),
+            ),
+          ),
+          Expanded(
+            child: GestureDetector(
+              onTap: () {
+                setState(() => _activeSection = 1);
+                _loadLiveDuties();
+              },
+              child: Container(
+                padding: EdgeInsets.symmetric(vertical: 9.h),
+                decoration: BoxDecoration(
+                  color: _activeSection == 1 ? const Color(0xFF1D4ED8) : Colors.transparent,
+                  borderRadius: BorderRadius.circular(10.r),
+                ),
+                child: Center(
+                  child: Text(
+                    'Staff Duties',
+                    style: GoogleFonts.inter(
+                      fontSize: 12.5.sp,
+                      fontWeight: FontWeight.w800,
+                      color: _activeSection == 1 ? Colors.white : const Color(0xFF475569),
+                    ),
+                  ),
+                ),
+              ),
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+
+  Widget _buildStaffDutiesSection() {
+    final isOwner = widget.state.isSuperAdmin || _canToggleDuties;
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        Container(
+          padding: EdgeInsets.all(14.w),
+          decoration: BoxDecoration(
+            color: _dutiesEnabled ? const Color(0xFFECFDF5) : const Color(0xFFFEF2F2),
+            borderRadius: BorderRadius.circular(16.r),
+            border: Border.all(
+              color: _dutiesEnabled ? const Color(0xFFA7F3D0) : const Color(0xFFFECACA),
+            ),
+          ),
+          child: Row(
+            children: [
+              Icon(
+                _dutiesEnabled ? Icons.verified_user_rounded : Icons.lock_outline_rounded,
+                color: _dutiesEnabled ? const Color(0xFF059669) : const Color(0xFFDC2626),
+                size: 22.sp,
+              ),
+              SizedBox(width: 10.w),
+              Expanded(
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Text(
+                      _dutiesEnabled ? 'Staff Duties Enabled' : 'Staff Duties Disabled',
+                      style: GoogleFonts.inter(fontSize: 13.5.sp, fontWeight: FontWeight.w800, color: const Color(0xFF0F172A)),
+                    ),
+                    Text(
+                      isOwner
+                          ? 'Super Admin control: toggle manual duty assignment.'
+                          : 'Controlled by Super Admin.',
+                      style: GoogleFonts.inter(fontSize: 11.sp, color: const Color(0xFF475569)),
+                    ),
+                  ],
+                ),
+              ),
+              if (isOwner)
+                Switch.adaptive(
+                  value: _dutiesEnabled,
+                  activeTrackColor: const Color(0xFF059669),
+                  onChanged: _toggleDutiesFeature,
+                ),
+            ],
+          ),
+        ),
+        SizedBox(height: 14.h),
+        if (!_dutiesEnabled)
+          Container(
+            width: double.infinity,
+            padding: EdgeInsets.all(22.w),
+            decoration: BoxDecoration(
+              color: Colors.white,
+              borderRadius: BorderRadius.circular(18.r),
+              border: Border.all(color: const Color(0xFFE2E8F0)),
+            ),
+            child: Column(
+              children: [
+                Icon(Icons.lock_rounded, size: 32.sp, color: const Color(0xFF94A3B8)),
+                SizedBox(height: 8.h),
+                Text(
+                  'Staff Duties is currently turned off by Super Admin.',
+                  textAlign: TextAlign.center,
+                  style: GoogleFonts.inter(fontSize: 13.sp, fontWeight: FontWeight.w600, color: const Color(0xFF475569)),
+                ),
+              ],
+            ),
+          )
+        else if (_duties.isEmpty)
+          Container(
+            width: double.infinity,
+            padding: EdgeInsets.all(22.w),
+            decoration: BoxDecoration(
+              color: Colors.white,
+              borderRadius: BorderRadius.circular(18.r),
+              border: Border.all(color: const Color(0xFFE2E8F0)),
+            ),
+            child: Center(
+              child: Text(
+                'No staff duties assigned yet. Tap "Assign Duty" below.',
+                style: GoogleFonts.inter(fontSize: 12.5.sp, color: const Color(0xFF64748B)),
+              ),
+            ),
+          )
+        else
+          ..._duties.map((duty) {
+            final status = (duty['status'] ?? 'Pending').toString();
+            final priority = (duty['priority'] ?? 'Medium').toString();
+            final isDone = status == 'Completed';
+            return Container(
+              margin: EdgeInsets.only(bottom: 12.h),
+              padding: EdgeInsets.all(14.w),
+              decoration: BoxDecoration(
+                color: Colors.white,
+                borderRadius: BorderRadius.circular(18.r),
+                border: Border.all(color: const Color(0xFFE2E8F0)),
+              ),
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Row(
+                    children: [
+                      Expanded(
+                        child: Text(
+                          (duty['title'] ?? 'Duty').toString(),
+                          style: GoogleFonts.inter(fontSize: 14.sp, fontWeight: FontWeight.w800, color: const Color(0xFF0F172A)),
+                        ),
+                      ),
+                      InkWell(
+                        onTap: () => _cycleDutyStatus(duty),
+                        borderRadius: BorderRadius.circular(8.r),
+                        child: Container(
+                          padding: EdgeInsets.symmetric(horizontal: 8.w, vertical: 3.h),
+                          decoration: BoxDecoration(
+                            color: isDone ? const Color(0xFFDCFCE7) : const Color(0xFFFEF3C7),
+                            borderRadius: BorderRadius.circular(8.r),
+                          ),
+                          child: Text(
+                            status,
+                            style: GoogleFonts.inter(
+                              fontSize: 10.5.sp,
+                              fontWeight: FontWeight.w800,
+                              color: isDone ? const Color(0xFF15803D) : const Color(0xFFB45309),
+                            ),
+                          ),
+                        ),
+                      ),
+                      IconButton(
+                        icon: const Icon(Icons.delete_outline_rounded, size: 18, color: Color(0xFFDC2626)),
+                        onPressed: () => _deleteDuty(duty),
+                        padding: EdgeInsets.only(left: 4.w),
+                        constraints: const BoxConstraints(),
+                      ),
+                    ],
+                  ),
+                  SizedBox(height: 4.h),
+                  Text(
+                    'Staff: ${duty['employeeName'] ?? '-'} • ${duty['dutyType'] ?? 'Duty'} • Priority: $priority',
+                    style: GoogleFonts.inter(fontSize: 11.5.sp, fontWeight: FontWeight.w600, color: const Color(0xFF1D4ED8)),
+                  ),
+                  if ((duty['description'] ?? '').toString().isNotEmpty) ...[
+                    SizedBox(height: 4.h),
+                    Text(
+                      duty['description'].toString(),
+                      style: GoogleFonts.inter(fontSize: 11.5.sp, color: const Color(0xFF475569)),
+                    ),
+                  ],
+                  SizedBox(height: 6.h),
+                  Text(
+                    'Due: ${duty['dueDate'] ?? '-'}${(duty['timeSlot'] ?? '').toString().isNotEmpty ? ' (${duty['timeSlot']})' : ''}',
+                    style: GoogleFonts.inter(fontSize: 10.5.sp, color: const Color(0xFF64748B)),
+                  ),
+                ],
+              ),
+            );
+          }),
+      ],
+    );
+  }
+
+  void _showAssignDutyModal(BuildContext context) {
+    final staffPool = _dutyEmployees.isNotEmpty
+        ? _dutyEmployees
+        : _employees
+            .map((e) => {
+                  'id': (e['id'] ?? '').toString(),
+                  'name': (e['name'] ?? '').toString(),
+                  'role': (e['role'] ?? 'Staff').toString(),
+                })
+            .toList();
+    String selectedEmpId = staffPool.isNotEmpty ? (staffPool.first['id'] ?? 'ALL').toString() : 'ALL';
+    String selectedType = 'General Duty';
+    String selectedPriority = 'Medium';
+    final titleCtrl = TextEditingController();
+    final timeCtrl = TextEditingController();
+    final descCtrl = TextEditingController();
+
+    showModalBottomSheet(
+      context: context,
+      isScrollControlled: true,
+      backgroundColor: Colors.transparent,
+      builder: (ctx) => StatefulBuilder(
+        builder: (ctx, setModalState) => Container(
+          padding: EdgeInsets.fromLTRB(20.w, 18.h, 20.w, 24.h + MediaQuery.of(ctx).viewInsets.bottom),
+          decoration: BoxDecoration(color: Colors.white, borderRadius: BorderRadius.vertical(top: Radius.circular(26.r))),
+          child: SingleChildScrollView(
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Text('Assign Staff Duty', style: GoogleFonts.inter(fontSize: 18.sp, fontWeight: FontWeight.w900, color: const Color(0xFF0F172A))),
+                SizedBox(height: 14.h),
+                DropdownButtonFormField<String>(
+                  initialValue: selectedEmpId,
+                  isExpanded: true,
+                  decoration: const InputDecoration(labelText: 'Staff Member', border: OutlineInputBorder()),
+                  items: [
+                    const DropdownMenuItem(value: 'ALL', child: Text('All Branch Staff', maxLines: 1, overflow: TextOverflow.ellipsis)),
+                    ...staffPool.map((emp) => DropdownMenuItem(
+                          value: (emp['id'] ?? '').toString(),
+                          child: Text('${emp['name']} (${emp['role'] ?? 'Staff'})', maxLines: 1, overflow: TextOverflow.ellipsis),
+                        )),
+                  ],
+                  onChanged: (v) => setModalState(() => selectedEmpId = v ?? 'ALL'),
+                ),
+                SizedBox(height: 10.h),
+                TextField(
+                  controller: titleCtrl,
+                  decoration: const InputDecoration(labelText: 'Duty Title *', hintText: 'e.g. Gate Supervision', border: OutlineInputBorder()),
+                ),
+                SizedBox(height: 10.h),
+                Row(
+                  children: [
+                    Expanded(
+                      child: DropdownButtonFormField<String>(
+                        initialValue: selectedType,
+                        isExpanded: true,
+                        decoration: const InputDecoration(labelText: 'Duty Type', border: OutlineInputBorder()),
+                        items: const [
+                          'General Duty',
+                          'Morning Assembly',
+                          'Gate Duty',
+                          'Bus Escort Duty',
+                          'Exam Invigilation',
+                          'Administrative Task',
+                        ].map((t) => DropdownMenuItem(value: t, child: Text(t, maxLines: 1, overflow: TextOverflow.ellipsis))).toList(),
+                        onChanged: (v) => setModalState(() => selectedType = v ?? 'General Duty'),
+                      ),
+                    ),
+                    SizedBox(width: 8.w),
+                    Expanded(
+                      child: DropdownButtonFormField<String>(
+                        initialValue: selectedPriority,
+                        isExpanded: true,
+                        decoration: const InputDecoration(labelText: 'Priority', border: OutlineInputBorder()),
+                        items: const ['Low', 'Medium', 'High', 'Urgent']
+                            .map((p) => DropdownMenuItem(value: p, child: Text(p, maxLines: 1, overflow: TextOverflow.ellipsis)))
+                            .toList(),
+                        onChanged: (v) => setModalState(() => selectedPriority = v ?? 'Medium'),
+                      ),
+                    ),
+                  ],
+                ),
+                SizedBox(height: 10.h),
+                TextField(
+                  controller: timeCtrl,
+                  decoration: const InputDecoration(labelText: 'Time Slot (Optional)', hintText: 'e.g. 08:30 AM - 09:15 AM', border: OutlineInputBorder()),
+                ),
+                SizedBox(height: 10.h),
+                TextField(
+                  controller: descCtrl,
+                  maxLines: 2,
+                  decoration: const InputDecoration(labelText: 'Instructions', border: OutlineInputBorder()),
+                ),
+                SizedBox(height: 16.h),
+                SizedBox(
+                  width: double.infinity,
+                  child: ElevatedButton(
+                    style: ElevatedButton.styleFrom(
+                      backgroundColor: const Color(0xFF1D4ED8),
+                      foregroundColor: Colors.white,
+                      padding: EdgeInsets.symmetric(vertical: 14.h),
+                      shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(14.r)),
+                    ),
+                    onPressed: () async {
+                      final title = titleCtrl.text.trim();
+                      if (title.isEmpty) return;
+                      if (widget.state.hasApiSession) {
+                        try {
+                          await widget.state.adminService.createStaffDuty({
+                            'branchId': widget.state.activeBranchId == 'all' ? '1' : widget.state.activeBranchId,
+                            'employeeId': selectedEmpId,
+                            'title': title,
+                            'dutyType': selectedType,
+                            'priority': selectedPriority,
+                            'timeSlot': timeCtrl.text.trim(),
+                            'description': descCtrl.text.trim(),
+                          });
+                          if (!ctx.mounted) return;
+                          Navigator.pop(ctx);
+                          await _loadLiveDuties();
+                        } catch (e) {
+                          if (!ctx.mounted) return;
+                          ScaffoldMessenger.of(ctx).showSnackBar(SnackBar(content: Text('Error: $e')));
+                        }
+                      } else {
+                        setState(() {
+                          _duties.insert(0, {
+                            'id': 'DUTY-${DateTime.now().millisecondsSinceEpoch}',
+                            'employeeId': selectedEmpId,
+                            'employeeName': selectedEmpId == 'ALL'
+                                ? 'All Branch Staff'
+                                : (staffPool.firstWhere((e) => e['id'] == selectedEmpId, orElse: () => {'name': 'Staff'})['name']),
+                            'title': title,
+                            'dutyType': selectedType,
+                            'priority': selectedPriority,
+                            'dueDate': 'Today',
+                            'timeSlot': timeCtrl.text.trim(),
+                            'description': descCtrl.text.trim(),
+                            'status': 'Pending',
+                          });
+                        });
+                        Navigator.pop(ctx);
+                      }
+                    },
+                    child: Text('Assign Duty', style: GoogleFonts.inter(fontSize: 14.sp, fontWeight: FontWeight.w800)),
+                  ),
+                ),
+              ],
+            ),
           ),
         ),
       ),
