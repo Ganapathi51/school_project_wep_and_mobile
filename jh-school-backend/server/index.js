@@ -54,8 +54,19 @@ const frontendDistDir =
     : null
 
 if (frontendDistDir) {
-  app.use(express.static(frontendDistDir, { maxAge: '1d', index: 'index.html' }))
+  app.use(
+    express.static(frontendDistDir, {
+      maxAge: '1d',
+      index: 'index.html',
+      setHeaders: (res, filePath) => {
+        if (filePath.endsWith('.html')) {
+          res.setHeader('Cache-Control', 'no-cache, no-store, must-revalidate')
+        }
+      },
+    }),
+  )
   app.get('*', (_req, res) => {
+    res.setHeader('Cache-Control', 'no-cache, no-store, must-revalidate')
     res.sendFile(path.join(frontendDistDir, 'index.html'))
   })
 } else {

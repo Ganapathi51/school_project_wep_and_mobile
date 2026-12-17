@@ -1,11 +1,11 @@
 import { Router } from 'express'
 import * as examController from '../controllers/examController.js'
-import { asyncRoute, requireAuth, requireRole, requireWriteRole } from '../middleware/auth.js'
+import { asyncRoute, requireAccess, requireAuth, requireRole, requireWriteAccess } from '../middleware/auth.js'
 
 const router = Router()
 
-router.use('/exam', requireAuth, requireRole('super_admin', 'admin', 'teacher', 'student'), requireWriteRole('super_admin', 'admin', 'teacher'))
-router.use('/online-exam', requireAuth, requireRole('super_admin', 'admin', 'teacher', 'student'), requireWriteRole('super_admin', 'admin', 'teacher'))
+router.use('/exam', requireAuth, requireAccess('exams', 'super_admin', 'admin', 'teacher', 'student'), requireWriteAccess('exams', 'super_admin', 'admin', 'teacher'))
+router.use('/online-exam', requireAuth, requireAccess('online_exam', 'super_admin', 'admin', 'teacher', 'student'), requireWriteAccess('online_exam', 'super_admin', 'admin', 'teacher'))
 
 router.get('/exam/bootstrap', asyncRoute(examController.examBootstrap))
 router.put('/exam/state', asyncRoute(examController.saveExamState))

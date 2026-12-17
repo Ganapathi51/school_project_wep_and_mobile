@@ -1,10 +1,10 @@
 import { Router } from 'express'
 import * as arabicController from '../controllers/arabicController.js'
-import { asyncRoute, requireAuth, requireRole } from '../middleware/auth.js'
+import { asyncRoute, requireAccess, requireAuth, requireRole } from '../middleware/auth.js'
 
 const router = Router()
 
-router.use('/arabic', requireAuth, requireRole('super_admin', 'admin', 'arabic_staff'))
+router.use('/arabic', requireAuth, requireAccess('arabic', 'super_admin', 'admin', 'arabic_staff'))
 
 router.get('/arabic/dashboard', asyncRoute(arabicController.dashboard))
 

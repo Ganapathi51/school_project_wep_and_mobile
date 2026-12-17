@@ -9,6 +9,7 @@ import {
   clearSessionCookie,
   extractSessionToken,
   getSessionUser,
+  loadRolesConfig,
   setSessionCookie,
   tokenHash,
 } from '../middleware/auth.js'
@@ -37,7 +38,8 @@ export async function login(req, res) {
     return res.status(401).json({ message: 'Invalid email or password.' })
   }
 
-  const sanitizedUser = sanitizeAuthUser(user)
+  const rolesConfig = await loadRolesConfig()
+  const sanitizedUser = sanitizeAuthUser(user, rolesConfig)
   const portal = typeof req.body?.portal === 'string' ? req.body.portal.trim().toLowerCase() : ''
   if (portal === 'super_admin' && sanitizedUser.role !== 'super_admin') {
     return res.status(403).json({
@@ -99,9 +101,10 @@ export async function listUsers(_req, res) {
   const [rows] = await db.query(
     'SELECT id, email, role, display_name, branch_id, employee_id, student_id, is_active, allowed_modules, created_at FROM users ORDER BY id ASC',
   )
+  const rolesConfig = await loadRolesConfig()
   return res.json({
     users: rows.map((row) => ({
-      ...sanitizeAuthUser(row),
+      ...sanitizeAuthUser(row, rolesConfig),
       isActive: row.is_active !== 0,
       createdAt: row.created_at,
     })),
@@ -148,9 +151,10 @@ export async function createPortalUser(req, res) {
       'SELECT id, email, role, display_name, branch_id, employee_id, student_id, is_active, allowed_modules, created_at FROM users WHERE id = ?',
       [result.insertId],
     )
+    const rolesConfig = await loadRolesConfig()
     return res.status(201).json({
       user: {
-        ...sanitizeAuthUser(created),
+        ...sanitizeAuthUser(created, rolesConfig),
         isActive: created.is_active !== 0,
         createdAt: created.created_at,
       },
@@ -186,9 +190,13 @@ export async function updatePortalUser(req, res) {
     updates.push('branch_id = ?')
     params.push(body.branchId.trim() || '1')
   }
-  if (Array.isArray(body.allowedModules) && existing.role === 'admin') {
-    updates.push('allowed_modules = ?')
-    params.push(JSON.stringify(normalizeAllowedModules(body.allowedModules, existing.role)))
+  if (existing.role !== 'super_admin') {
+    if (body.resetToRoleDefault === true) {
+      updates.push('allowed_modules = NULL')
+    } else if (Array.isArray(body.allowedModules)) {
+      updates.push('allowed_modules = ?')
+      params.push(JSON.stringify(normalizeAllowedModules(body.allowedModules, existing.role)))
+    }
   }
   if (typeof body.isActive === 'boolean') {
     if (id === req.user?.id && !body.isActive) {
@@ -237,9 +245,48 @@ export async function updatePortalUser(req, res) {
     'SELECT id, email, role, display_name, branch_id, employee_id, student_id, is_active, allowed_modules, created_at FROM users WHERE id = ?',
     [id],
   )
+  const rolesConfig = await loadRolesConfig()
   return res.json({
     user: {
-      ...sanitizeAuthUser(updated),
+      ...sanitizeAuthUser(updated, rolesConfig),
+      isActive: updated.is_active !== 0,
+      createdAt: updated.created_at,
+    },
+  })
+}
+
+export async function updatePortalUserPermissions(req, res) {
+  const id = Number(req.params.id)
+  if (!Number.isInteger(id) || id <= 0) {
+    return res.status(400).json({ message: 'Invalid user ID.' })
+  }
+  const existing = await get(
+    'SELECT id, email, role, display_name, branch_id, employee_id, student_id, is_active, allowed_modules FROM users WHERE id = ?',
+    [id],
+  )
+  if (!existing) return res.status(404).json({ message: 'User not found.' })
+  if (existing.role === 'super_admin') {
+    return res.status(400).json({ message: 'Super Admin permissions are protected and cannot be modified.' })
+  }
+
+  const body = req.body || {}
+  if (body.resetToRoleDefault === true) {
+    await run('UPDATE users SET allowed_modules = NULL WHERE id = ?', [id])
+  } else if (Array.isArray(body.allowedModules)) {
+    const normalized = normalizeAllowedModules(body.allowedModules, existing.role)
+    await run('UPDATE users SET allowed_modules = ? WHERE id = ?', [JSON.stringify(normalized), id])
+  } else {
+    return res.status(400).json({ message: 'Provide allowedModules array or resetToRoleDefault: true.' })
+  }
+
+  const updated = await get(
+    'SELECT id, email, role, display_name, branch_id, employee_id, student_id, is_active, allowed_modules, created_at FROM users WHERE id = ?',
+    [id],
+  )
+  const rolesConfig = await loadRolesConfig()
+  return res.json({
+    user: {
+      ...sanitizeAuthUser(updated, rolesConfig),
       isActive: updated.is_active !== 0,
       createdAt: updated.created_at,
     },

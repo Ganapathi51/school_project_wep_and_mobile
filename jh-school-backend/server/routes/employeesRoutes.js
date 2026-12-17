@@ -1,14 +1,14 @@
 import { Router } from 'express'
 import * as employeesController from '../controllers/employeesController.js'
-import { asyncRoute, requireAuth, requireRole } from '../middleware/auth.js'
+import { asyncRoute, requireAccess, requireAuth, requireRole } from '../middleware/auth.js'
 
 const router = Router()
 
 router.get('/employees/me', requireAuth, requireRole('super_admin', 'admin', 'teacher', 'arabic_staff'), asyncRoute(employeesController.getMe))
 
-router.use('/employees', requireAuth, requireRole('super_admin', 'admin'))
-router.use('/employee-departments', requireAuth, requireRole('super_admin', 'admin'))
-router.use('/employee-designations', requireAuth, requireRole('super_admin', 'admin'))
+router.use('/employees', requireAuth, requireAccess('employee', 'super_admin', 'admin'))
+router.use('/employee-departments', requireAuth, requireAccess('employee', 'super_admin', 'admin'))
+router.use('/employee-designations', requireAuth, requireAccess('employee', 'super_admin', 'admin'))
 
 router.get('/employees/bootstrap', asyncRoute(employeesController.bootstrap))
 router.post('/employees', asyncRoute(employeesController.createEmployee))

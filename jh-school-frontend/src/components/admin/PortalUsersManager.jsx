@@ -1,4 +1,5 @@
 import { useEffect, useMemo, useState } from 'react'
+import { useNavigate } from 'react-router-dom'
 import { CheckSquare, KeyRound, Pencil, ShieldCheck, SlidersHorizontal, Trash2, UserPlus } from 'lucide-react'
 import {
   ACCOUNTS_ONLY_MODULES,
@@ -27,16 +28,11 @@ function groupModules() {
 
 function summarizeModules(user) {
   if (user.role === 'super_admin') return 'All Access (Super Admin)'
-  if (user.role === 'arabic_staff') return 'Arabic Studies Portal (Assigned Classes/Sections)'
-  if (user.role !== 'admin') return user.role === 'teacher' ? 'Teacher Portal' : 'Student Portal'
   const list = Array.isArray(user.allowedModules) ? user.allowedModules : ACCOUNTS_ONLY_MODULES
-  if (list.length === 0) return 'No Modules Enabled'
-  if (list.length >= ALL_BRANCH_ADMIN_MODULES.length) return `All ${list.length} Branch Modules`
-  const isDefaultAccounts =
-    list.length === ACCOUNTS_ONLY_MODULES.length &&
-    ACCOUNTS_ONLY_MODULES.every((m) => list.includes(m))
-  if (isDefaultAccounts) return 'Accounts Only (3 modules)'
-  return `${list.length} modules: ${list.slice(0, 3).map((id) => MODULE_LABEL_MAP.get(id) || id).join(', ')}${list.length > 3 ? ` +${list.length - 3}` : ''}`
+  const scopeLabel = user.hasCustomPermissions ? 'Custom' : 'Role Default'
+  if (list.length === 0) return `No Modules Enabled (${scopeLabel})`
+  if (list.length >= ALL_BRANCH_ADMIN_MODULES.length) return `All ${list.length} Modules (${scopeLabel})`
+  return `${list.length} modules (${scopeLabel}): ${list.slice(0, 3).map((id) => MODULE_LABEL_MAP.get(id) || id).join(', ')}${list.length > 3 ? ` +${list.length - 3}` : ''}`
 }
 
 export function PortalUsersManager({
@@ -44,7 +40,9 @@ export function PortalUsersManager({
   onNotify,
   createForBranchId = '',
   onCreateForBranchHandled,
+  refreshKey = 0,
 }) {
+  const navigate = useNavigate()
   const [users, setUsers] = useState([])
   const [loading, setLoading] = useState(false)
   const [modalOpen, setModalOpen] = useState(false)
@@ -93,7 +91,7 @@ export function PortalUsersManager({
 
   useEffect(() => {
     loadUsers()
-  }, [])
+  }, [refreshKey])
 
   useEffect(() => {
     if (!createForBranchId) return
@@ -180,7 +178,6 @@ export function PortalUsersManager({
             branchId: form.branchId,
             isActive: form.isActive,
             ...(form.password ? { password: form.password } : {}),
-            ...(editingUser.role === 'admin' ? { allowedModules: form.allowedModules } : {}),
           }
         : {
             email: form.email,
@@ -199,7 +196,7 @@ export function PortalUsersManager({
       })
       const data = await parseJsonResponse(response)
       if (!response.ok) throw new Error(data.message || 'Could not save user account')
-      notify(editingUser ? `Updated permissions & details for ${data.user.email}` : `Created login for ${data.user.email}`)
+      notify(editingUser ? `Updated credentials & details for ${data.user.email}` : `Created login for ${data.user.email}`)
       setModalOpen(false)
       await loadUsers()
     } catch (error) {
@@ -315,11 +312,18 @@ export function PortalUsersManager({
                       <ShieldCheck className="h-3 w-3" /> Full Access
                     </span>
                   ) : (
-                    <div className="inline-flex items-center gap-1.5">
+                    <div className="inline-flex flex-wrap items-center justify-end gap-1.5">
                       <button
                         type="button"
                         onClick={() => openEditModal(u)}
                         className="inline-flex items-center gap-1 rounded-lg border border-sky-200 bg-sky-50 px-2.5 py-1 text-[10px] font-bold text-sky-700 hover:bg-sky-100 cursor-pointer"
+                      >
+                        <KeyRound className="h-3 w-3" /> Edit Credentials
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => navigate(`/admin/settings/role-permission?mode=individual&userId=${encodeURIComponent(u.id)}`)}
+                        className="inline-flex items-center gap-1 rounded-lg border border-emerald-200 bg-emerald-50 px-2.5 py-1 text-[10px] font-bold text-emerald-700 hover:bg-emerald-100 cursor-pointer"
                       >
                         <SlidersHorizontal className="h-3 w-3" /> Edit Access
                       </button>
@@ -357,10 +361,10 @@ export function PortalUsersManager({
       <Modal
         open={modalOpen}
         onClose={() => setModalOpen(false)}
-        title={editingUser ? `Edit Branch Admin: ${editingUser.email}` : 'Create Branch Admin Account'}
+        title={editingUser ? `Edit Credentials: ${editingUser.email}` : 'Create Branch Admin Account'}
         subtitle={
           editingUser
-            ? 'Update assigned branch, password, or which modules this account can access'
+            ? 'Update assigned branch, display name, or login password'
             : 'Choose assigned branch and which sections to show (defaults to Accounts Only)'
         }
         icon={editingUser ? Pencil : UserPlus}
@@ -440,7 +444,7 @@ export function PortalUsersManager({
             </div>
           </div>
 
-          {form.role === 'admin' && (
+          {!editingUser && form.role === 'admin' && (
             <div className="rounded-2xl border border-slate-200 bg-slate-50/70 p-4 space-y-3">
               <div className="flex flex-wrap items-center justify-between gap-2 border-b border-slate-200 pb-2.5">
                 <div className="flex items-center gap-2">

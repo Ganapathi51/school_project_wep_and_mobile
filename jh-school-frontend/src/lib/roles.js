@@ -141,26 +141,29 @@ export function canAccessModule(userOrRole, moduleId) {
   const { role, allowedSet } = extractRoleAndModules(userOrRole)
   if (!role) return false
   if (role === 'super_admin') return true
+  if (moduleId === 'branches' || moduleId === 'settings') return false
+  if (allowedSet) {
+    if (moduleId === 'documents') {
+      return role === 'admin' && allowedSet.has('documents')
+    }
+    if (moduleId === 'staff_duties') {
+      return allowedSet.has('staff_duties') || (role === 'admin' && allowedSet.has('employee'))
+    }
+    if (moduleId === 'salary') {
+      return allowedSet.has('salary') || (role === 'admin' && (allowedSet.has('employee') || allowedSet.has('office_accounting')))
+    }
+    if (moduleId === 'incidents') {
+      return allowedSet.has('incidents') || (role === 'admin' && (allowedSet.has('students') || allowedSet.has('academic')))
+    }
+    if (moduleId === 'property_maintenance') {
+      return allowedSet.has('property_maintenance') || (role === 'admin' && (allowedSet.has('inventory') || allowedSet.has('supervision')))
+    }
+    return allowedSet.has(moduleId)
+  }
   if (moduleId === 'documents') {
     return role === 'admin'
   }
   if (role === 'admin' && moduleId === 'dashboard') return false
-  if (moduleId === 'branches' || moduleId === 'settings') return false
-  if (role === 'admin' && allowedSet) {
-    if (moduleId === 'staff_duties') {
-      return allowedSet.has('employee') || allowedSet.has('staff_duties')
-    }
-    if (moduleId === 'salary') {
-      return allowedSet.has('salary') || allowedSet.has('employee') || allowedSet.has('office_accounting')
-    }
-    if (moduleId === 'incidents') {
-      return allowedSet.has('incidents') || allowedSet.has('students') || allowedSet.has('academic')
-    }
-    if (moduleId === 'property_maintenance') {
-      return allowedSet.has('property_maintenance') || allowedSet.has('inventory') || allowedSet.has('supervision')
-    }
-    return allowedSet.has(moduleId)
-  }
   const allowed = ROLE_MODULES[role]
   if (!allowed) return false
   return allowed.has(moduleId)
@@ -184,10 +187,10 @@ export function canAccessRoute(userOrRole, pathname) {
 export function getDefaultAdminRoute(userOrRole) {
   const { role } = extractRoleAndModules(userOrRole)
   if (!role || role === 'super_admin') return '/admin/dashboard'
-  if (role === 'arabic_staff') return '/admin/arabic'
+  if (role === 'arabic_staff' && canAccessModule(userOrRole, 'arabic')) return '/admin/arabic'
   if (canAccessModule(userOrRole, 'dashboard')) return '/admin/dashboard'
   if (canAccessModule(userOrRole, 'office_accounting')) return '/admin/accounting'
   if (canAccessModule(userOrRole, 'student_accounting')) return '/admin/student-accounting/offline-payments'
   const firstMod = ADMIN_MODULE_OPTIONS.find((m) => m.id !== 'frontend' && canAccessModule(userOrRole, m.id))
-  return firstMod?.defaultRoute || '/admin/reports'
+  return firstMod?.defaultRoute || '/admin/arabic'
 }

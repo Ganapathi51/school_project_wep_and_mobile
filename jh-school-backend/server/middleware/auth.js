@@ -2,6 +2,17 @@ import crypto from 'node:crypto'
 import { get } from '../db.js'
 import { isBranchScoped, sanitizeAuthUser } from '../auth/roles.js'
 
+export async function loadRolesConfig() {
+  try {
+    const row = await get("SELECT record_data FROM system_settings_collections WHERE collection_key = 'roles' LIMIT 1")
+    if (!row || row.record_data == null) return null
+    const parsed = typeof row.record_data === 'string' ? JSON.parse(row.record_data) : row.record_data
+    return Array.isArray(parsed) ? parsed : null
+  } catch {
+    return null
+  }
+}
+
 export const SESSION_HOURS = 8
 export const COOKIE_NAME = 'jh_session'
 
@@ -58,8 +69,14 @@ export function clearSessionCookie(res, req) {
 }
 
 export async function getSessionUser(req) {
+  if (req && Object.prototype.hasOwnProperty.call(req, '_cachedSessionUser')) {
+    return req._cachedSessionUser
+  }
   const token = extractSessionToken(req)
-  if (!token) return null
+  if (!token) {
+    if (req) req._cachedSessionUser = null
+    return null
+  }
   const row = await get(
     `
       SELECT users.id, users.email, users.role, users.display_name, users.branch_id, users.employee_id, users.student_id, users.is_active, users.allowed_modules
@@ -68,8 +85,16 @@ export async function getSessionUser(req) {
     `,
     [tokenHash(token), Date.now()],
   )
-  const sanitized = sanitizeAuthUser(row)
-  if (!sanitized) return null
+  if (!row) {
+    if (req) req._cachedSessionUser = null
+    return null
+  }
+  const rolesConfig = await loadRolesConfig()
+  const sanitized = sanitizeAuthUser(row, rolesConfig)
+  if (!sanitized) {
+    if (req) req._cachedSessionUser = null
+    return null
+  }
   if (sanitized.employeeId && (sanitized.role === 'arabic_staff' || sanitized.role === 'teacher')) {
     const empRow = await get('SELECT record_data FROM employees WHERE id = ? LIMIT 1', [sanitized.employeeId])
     if (empRow) {
@@ -80,12 +105,15 @@ export async function getSessionUser(req) {
         emp = null
       }
       if (!emp || emp.trashed || emp.status === 'Inactive' || emp.accountStatus === 'Deactivated') {
+        if (req) req._cachedSessionUser = null
         return null
       }
     } else if (sanitized.role === 'arabic_staff') {
+      if (req) req._cachedSessionUser = null
       return null
     }
   }
+  if (req) req._cachedSessionUser = sanitized
   return sanitized
 }
 
@@ -158,12 +186,27 @@ const API_PREFIX_TO_MODULES = [
   ['/notifications/fee-reminders', ['student_accounting']],
 ]
 
+const MODULE_EXEMPT_PATHS = [
+  '/employees/me',
+  '/admissions/public-options',
+  '/admissions/online',
+  '/student-accounting/my-fees',
+  '/attendance/my-summary',
+  '/transport/my-status',
+]
+
 export function enforceAdminModuleAccess(req, res, next) {
   const user = req.user
-  if (!user || user.role !== 'admin' || !Array.isArray(user.allowedModules)) {
+  if (!user || user.role === 'super_admin' || !Array.isArray(user.allowedModules)) {
     return next()
   }
   const path = String(req.path || '')
+  if (
+    MODULE_EXEMPT_PATHS.some((exempt) => path === exempt || path.startsWith(`${exempt}/`)) ||
+    /^\/students\/[^/]+\/details$/.test(path)
+  ) {
+    return next()
+  }
   const match = API_PREFIX_TO_MODULES.find(([prefix]) => path === prefix || path.startsWith(`${prefix}/`))
   if (!match) return next()
   const allowedSet = new Set(user.allowedModules)
@@ -173,6 +216,64 @@ export function enforceAdminModuleAccess(req, res, next) {
   return res.status(403).json({
     message: 'Access denied for this module. Ask the Super Admin to enable permission.',
   })
+}
+
+export function requireAccess(moduleIds, ...fallbackRoles) {
+  const modules = Array.isArray(moduleIds) ? moduleIds : [moduleIds]
+  const roles = new Set(fallbackRoles)
+  return (req, res, next) => {
+    const user = req.user
+    if (!user) return res.status(401).json({ message: 'Please sign in.' })
+    if (user.role === 'super_admin') return next()
+    if (user.role === 'student') {
+      if (!roles.has('student')) {
+        return res.status(403).json({ message: 'You do not have permission to access this resource.' })
+      }
+      if (Array.isArray(user.allowedModules) && !modules.some((m) => user.allowedModules.includes(m))) {
+        return res.status(403).json({ message: 'Access denied for this module. Ask the Super Admin to enable permission.' })
+      }
+      return next()
+    }
+    if (Array.isArray(user.allowedModules)) {
+      if (modules.some((m) => user.allowedModules.includes(m))) {
+        return next()
+      }
+      return res.status(403).json({ message: 'Access denied for this module. Ask the Super Admin to enable permission.' })
+    }
+    if (!roles.has(user.role)) {
+      return res.status(403).json({ message: 'You do not have permission to access this resource.' })
+    }
+    return next()
+  }
+}
+
+export function requireWriteAccess(moduleIds, ...writeRoles) {
+  const modules = Array.isArray(moduleIds) ? moduleIds : [moduleIds]
+  const allowed = new Set(writeRoles)
+  return (req, res, next) => {
+    if (!req.user) return res.status(401).json({ message: 'Please sign in.' })
+    if (req.method === 'GET' || req.method === 'HEAD' || req.method === 'OPTIONS') {
+      return next()
+    }
+    if (req.user.role === 'super_admin') return next()
+    if (req.user.role === 'student') {
+      if (!allowed.has('student')) {
+        return res.status(403).json({ message: 'You do not have permission to modify this resource.' })
+      }
+      if (Array.isArray(req.user.allowedModules) && !modules.some((m) => req.user.allowedModules.includes(m))) {
+        return res.status(403).json({ message: 'Access denied for this module. Ask the Super Admin to enable permission.' })
+      }
+      return next()
+    }
+    const staffCanWrite = allowed.has(req.user.role) || (allowed.has('teacher') && (req.user.role === 'teacher' || req.user.role === 'arabic_staff'))
+    if (!staffCanWrite) {
+      return res.status(403).json({ message: 'You do not have permission to modify this resource.' })
+    }
+    if (Array.isArray(req.user.allowedModules) && !modules.some((m) => req.user.allowedModules.includes(m))) {
+      return res.status(403).json({ message: 'Access denied for this module. Ask the Super Admin to enable permission.' })
+    }
+    return next()
+  }
 }
 
 export function checkBranchAccess(user, requestedBranch) {

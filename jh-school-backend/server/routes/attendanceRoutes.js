@@ -1,11 +1,11 @@
 import { Router } from 'express'
 import * as attendanceController from '../controllers/attendanceController.js'
-import { asyncRoute, requireAuth, requireRole, requireWriteRole } from '../middleware/auth.js'
+import { asyncRoute, requireAccess, requireAuth, requireRole, requireWriteAccess } from '../middleware/auth.js'
 
 const router = Router()
 
-router.use('/attendance', requireAuth, requireRole('super_admin', 'admin', 'teacher', 'student'), requireWriteRole('super_admin', 'admin', 'teacher'))
-router.use('/qr-attendance', requireAuth, requireRole('super_admin', 'admin', 'teacher', 'student'), requireWriteRole('super_admin', 'admin', 'teacher'))
+router.use('/attendance', requireAuth, requireAccess('attendance', 'super_admin', 'admin', 'teacher', 'student'), requireWriteAccess('attendance', 'super_admin', 'admin', 'teacher'))
+router.use('/qr-attendance', requireAuth, requireAccess('qr_attendance', 'super_admin', 'admin', 'teacher', 'student'), requireWriteAccess('qr_attendance', 'super_admin', 'admin', 'teacher'))
 
 router.get('/attendance/bootstrap', asyncRoute(attendanceController.attendanceBootstrap))
 router.get('/attendance/records', asyncRoute(attendanceController.getAttendanceRecords))

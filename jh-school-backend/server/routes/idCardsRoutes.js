@@ -1,11 +1,11 @@
 import { Router } from 'express'
 import * as idCardsController from '../controllers/idCardsController.js'
-import { asyncRoute, requireAuth, requireRole } from '../middleware/auth.js'
+import { asyncRoute, requireAccess, requireAuth } from '../middleware/auth.js'
 
 const router = Router()
 
-router.use('/id-card-templates', requireAuth, requireRole('super_admin', 'admin'))
-router.use('/issued-id-cards', requireAuth, requireRole('super_admin', 'admin'))
+router.use('/id-card-templates', requireAuth, requireAccess('cards', 'super_admin', 'admin'))
+router.use('/issued-id-cards', requireAuth, requireAccess('cards', 'super_admin', 'admin'))
 
 router.get('/id-card-templates', asyncRoute(idCardsController.listTemplates))
 router.post('/id-card-templates', asyncRoute(idCardsController.createTemplate))

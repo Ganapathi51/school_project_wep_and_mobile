@@ -15,18 +15,75 @@ export const permissionActions = ['view', 'add', 'edit', 'delete', 'print', 'exp
 
 export const permissionModules = [
   { id: 'dashboard', name: 'Dashboard' },
-  { id: 'student', name: 'Student' },
+  { id: 'documents', name: 'Document Management' },
+  { id: 'admission', name: 'Admissions' },
+  { id: 'students', name: 'Student Details' },
+  { id: 'parents', name: 'Parents' },
   { id: 'employee', name: 'Employee' },
+  { id: 'salary', name: 'Staff Salary & Payroll' },
+  { id: 'staff_duties', name: 'Staff Duties' },
+  { id: 'cards', name: 'Card Management' },
   { id: 'academic', name: 'Academic' },
+  { id: 'arabic', name: 'Arabic Studies' },
+  { id: 'homework', name: 'Homework' },
+  { id: 'exams', name: 'Exam Master' },
+  { id: 'online_exam', name: 'Online Exam' },
+  { id: 'supervision', name: 'Transport / Supervision' },
+  { id: 'daily_activities', name: 'Daily Activities' },
+  { id: 'incidents', name: 'Incident / Behaviour Management' },
+  { id: 'property_maintenance', name: 'Property Maintenance' },
   { id: 'attendance', name: 'Attendance' },
   { id: 'qr_attendance', name: 'QR Code Attendance' },
   { id: 'events', name: 'Events' },
   { id: 'student_accounting', name: 'Student Accounting' },
   { id: 'office_accounting', name: 'Office Accounting' },
+  { id: 'inventory', name: 'Inventory' },
   { id: 'reports', name: 'Reports' },
-  { id: 'transport', name: 'Transport' },
+  { id: 'frontend', name: 'Public Website' },
   { id: 'settings', name: 'Settings' },
 ]
+
+export const LEGACY_PERMISSION_KEY_MAP = {
+  student: 'students',
+  transport: 'supervision',
+}
+
+export function normalizeRolePermissionsMatrix(rawPermissions) {
+  const normalized = emptyPermissions()
+  if (!rawPermissions || typeof rawPermissions !== 'object') return normalized
+  for (const [rawKey, actions] of Object.entries(rawPermissions)) {
+    const key = LEGACY_PERMISSION_KEY_MAP[rawKey] || rawKey
+    if (!normalized[key] || !actions || typeof actions !== 'object') continue
+    for (const action of permissionActions) {
+      normalized[key][action] = Boolean(actions[action])
+    }
+  }
+  return normalized
+}
+
+export function permissionsFromAllowedModules(moduleIds = [], letters = 'vaedpx') {
+  const perms = emptyPermissions()
+  const flags = { v: 'view', a: 'add', e: 'edit', d: 'delete', p: 'print', x: 'export' }
+  moduleIds.forEach((rawId) => {
+    const id = LEGACY_PERMISSION_KEY_MAP[rawId] || rawId
+    if (!perms[id]) return
+    letters.split('').forEach((letter) => {
+      if (flags[letter]) perms[id][flags[letter]] = true
+    })
+  })
+  return perms
+}
+
+export function extractAllowedModulesFromMatrix(matrix) {
+  if (!matrix || typeof matrix !== 'object') return []
+  return permissionModules
+    .filter((mod) => mod.id !== 'settings')
+    .filter((mod) => {
+      const cell = matrix[mod.id]
+      return cell && permissionActions.some((action) => Boolean(cell[action]))
+    })
+    .map((mod) => mod.id)
+}
 
 export function emptyPermissions() {
   return permissionModules.reduce((acc, mod) => {
@@ -72,16 +129,20 @@ export const defaultRoles = [
   {
     id: 'role-super-admin',
     name: 'Super Admin',
+    portalRole: 'super_admin',
     description: 'Full access to every module and configuration across the ERP.',
-    users: 2,
+    users: 1,
+    allowedModules: null,
     permissions: grant('vaedpx'),
   },
   {
     id: 'role-admin',
     name: 'Admin',
-    description: 'Manages day-to-day operations except protected system settings.',
-    users: 5,
-    permissions: mergePermissions(grant('vaedpx'), { settings: 'vae' }),
+    portalRole: 'admin',
+    description: 'Branch Admin access. Defaults to Student Accounting, Office Accounting, Reports, and Documents.',
+    users: 0,
+    allowedModules: ['student_accounting', 'office_accounting', 'reports', 'documents'],
+    permissions: permissionsFromAllowedModules(['student_accounting', 'office_accounting', 'reports', 'documents'], 'vaedpx'),
   },
   {
     id: 'role-principal',
@@ -99,18 +160,93 @@ export const defaultRoles = [
   {
     id: 'role-teacher',
     name: 'Teacher',
-    description: 'Classroom, attendance and academic records for assigned classes.',
-    users: 42,
-    permissions: mergePermissions(grant('vae'), {
-      dashboard: 'v',
-      employee: '',
-      qr_attendance: 'vae',
-      office_accounting: '',
-      student_accounting: '',
-      reports: 'v',
-      transport: 'v',
-      settings: '',
-    }),
+    portalRole: 'teacher',
+    description: 'Classroom, attendance, homework, exams and academic records.',
+    users: 0,
+    allowedModules: [
+      'dashboard',
+      'students',
+      'academic',
+      'homework',
+      'exams',
+      'online_exam',
+      'daily_activities',
+      'incidents',
+      'property_maintenance',
+      'salary',
+      'attendance',
+      'qr_attendance',
+      'events',
+      'staff_duties',
+      'frontend',
+    ],
+    permissions: permissionsFromAllowedModules([
+      'dashboard',
+      'students',
+      'academic',
+      'homework',
+      'exams',
+      'online_exam',
+      'daily_activities',
+      'incidents',
+      'property_maintenance',
+      'salary',
+      'attendance',
+      'qr_attendance',
+      'events',
+      'staff_duties',
+      'frontend',
+    ], 'vae'),
+  },
+  {
+    id: 'role-arabic-staff',
+    name: 'Arabic Staff',
+    portalRole: 'arabic_staff',
+    description: 'Arabic Studies classes, student allocations and assigned section management.',
+    users: 0,
+    allowedModules: [
+      'arabic',
+      'incidents',
+      'property_maintenance',
+      'salary',
+      'staff_duties',
+      'frontend',
+    ],
+    permissions: permissionsFromAllowedModules([
+      'arabic',
+      'incidents',
+      'property_maintenance',
+      'salary',
+      'staff_duties',
+      'frontend',
+    ], 'vae'),
+  },
+  {
+    id: 'role-student',
+    name: 'Student',
+    portalRole: 'student',
+    description: 'Student portal access to academics, homework, exams, activities and events.',
+    users: 0,
+    allowedModules: [
+      'dashboard',
+      'academic',
+      'homework',
+      'exams',
+      'online_exam',
+      'daily_activities',
+      'events',
+      'frontend',
+    ],
+    permissions: permissionsFromAllowedModules([
+      'dashboard',
+      'academic',
+      'homework',
+      'exams',
+      'online_exam',
+      'daily_activities',
+      'events',
+      'frontend',
+    ], 'v'),
   },
   {
     id: 'role-accountant',
@@ -119,13 +255,13 @@ export const defaultRoles = [
     users: 4,
     permissions: mergePermissions(grant('v'), {
       dashboard: 'v',
-      student: 'v',
+      students: 'v',
       employee: 'v',
       student_accounting: 'vaedpx',
       office_accounting: 'vaedpx',
       reports: 'vpx',
       settings: '',
-      transport: '',
+      supervision: '',
       attendance: '',
       qr_attendance: '',
       academic: '',
@@ -138,7 +274,7 @@ export const defaultRoles = [
     users: 3,
     permissions: mergePermissions(grant('v'), {
       dashboard: 'v',
-      student: 'vae',
+      students: 'vae',
       attendance: 'v',
       events: 'v',
       reports: '',
@@ -147,7 +283,7 @@ export const defaultRoles = [
       qr_attendance: '',
       student_accounting: 'v',
       office_accounting: '',
-      transport: 'v',
+      supervision: 'v',
       settings: '',
     }),
   },
@@ -158,7 +294,7 @@ export const defaultRoles = [
     users: 2,
     permissions: mergePermissions(grant('v'), {
       dashboard: 'v',
-      student: 'v',
+      students: 'v',
       reports: 'v',
       employee: '',
       academic: '',
@@ -167,7 +303,7 @@ export const defaultRoles = [
       events: '',
       student_accounting: '',
       office_accounting: '',
-      transport: '',
+      supervision: '',
       settings: '',
     }),
   },
@@ -178,8 +314,8 @@ export const defaultRoles = [
     users: 3,
     permissions: mergePermissions(grant('v'), {
       dashboard: 'v',
-      transport: 'vaedpx',
-      student: 'v',
+      supervision: 'vaedpx',
+      students: 'v',
       attendance: 'v',
       qr_attendance: 'v',
       reports: 'vpx',
@@ -198,7 +334,7 @@ export const defaultRoles = [
     users: 18,
     permissions: mergePermissions(grant('v'), {
       attendance: 'v',
-      student: '',
+      students: '',
       employee: '',
       academic: '',
       qr_attendance: '',
@@ -206,7 +342,7 @@ export const defaultRoles = [
       student_accounting: '',
       office_accounting: '',
       reports: '',
-      transport: '',
+      supervision: '',
       settings: '',
     }),
   },

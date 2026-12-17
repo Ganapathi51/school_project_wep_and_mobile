@@ -7,6 +7,7 @@ import {
   defaultRoles,
   defaultSchoolSettings,
   defaultSessions,
+  extractAllowedModulesFromMatrix,
   moduleCatalog,
   systemFieldSeed,
 } from './settingsData'
@@ -186,11 +187,20 @@ export function updateRole(id, values) {
 }
 
 export function saveRolePermissions(roleId, permissions) {
+  const cloned = JSON.parse(JSON.stringify(permissions))
   setState((s) => ({
     ...s,
-    roles: s.roles.map((role) =>
-      role.id === roleId ? { ...role, permissions: JSON.parse(JSON.stringify(permissions)) } : role,
-    ),
+    roles: s.roles.map((role) => {
+      if (role.id !== roleId) return role
+      if (role.portalRole === 'super_admin' || role.id === 'role-super-admin') {
+        return { ...role, permissions: cloned, allowedModules: null }
+      }
+      return {
+        ...role,
+        permissions: cloned,
+        allowedModules: extractAllowedModulesFromMatrix(cloned),
+      }
+    }),
   }))
 }
 
