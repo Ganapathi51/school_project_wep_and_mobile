@@ -15,6 +15,9 @@ router.use('/students', requireAuth, requireAccess('students', 'super_admin', 'a
 
 router.get('/students', asyncRoute(studentsController.list))
 router.get('/students/academic-options', asyncRoute(studentsController.academicOptions))
+router.post('/students/bulk-status', asyncRoute(studentsController.bulkUpdateStatus))
+router.post('/students/bulk-promote', asyncRoute(studentsController.bulkPromote))
+router.post('/students/bulk-import', asyncRoute(studentsController.bulkImport))
 router.get('/students/:id', asyncRoute(studentsController.getById))
 router.post('/students', asyncRoute(studentsController.create))
 router.put('/students/:id', asyncRoute(studentsController.update))

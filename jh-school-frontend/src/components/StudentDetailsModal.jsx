@@ -13,6 +13,7 @@ import {
   Mail,
   MapPin,
   Phone,
+  Printer,
   ShieldCheck,
   User,
   Users,
@@ -677,24 +678,37 @@ export function StudentDetailsModal({ studentId, initialStudent = null, onClose,
               )}
 
               {activeTab === 'idcard' && visibility.idCard && (
-                <div className="rounded-2xl border-2 border-dashed border-emerald-300 bg-emerald-50/50 p-5">
+                <div className="rounded-2xl border-2 border-dashed border-emerald-300 bg-emerald-50/50 p-5 space-y-4">
                   <div className="flex items-center justify-between border-b border-emerald-200 pb-2">
                     <span className="text-[11px] font-bold text-emerald-800 uppercase">JH SCHOOL OFFICIAL ID CARD</span>
                     <span className="text-[11px] font-mono text-emerald-700">{student.academicYear || '2026–2027'}</span>
                   </div>
-                  <div className="mt-4 flex items-center gap-4">
-                    {student.studentPhoto ? (
-                      <img src={student.studentPhoto} alt={student.name} className="h-16 w-16 rounded-xl object-cover border border-emerald-200" />
-                    ) : (
-                      <div className="flex h-16 w-16 shrink-0 items-center justify-center rounded-xl bg-forest text-gold font-bold text-xl">
-                        {String(student.name || 'S').charAt(0).toUpperCase()}
+                  <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4">
+                    <div className="flex items-center gap-4">
+                      {student.studentPhoto ? (
+                        <img src={student.studentPhoto} alt={student.name} className="h-18 w-18 rounded-xl object-cover border border-emerald-200 shadow-xs" />
+                      ) : (
+                        <div className="flex h-18 w-18 shrink-0 items-center justify-center rounded-xl bg-forest text-gold font-bold text-2xl shadow-xs">
+                          {String(student.name || 'S').charAt(0).toUpperCase()}
+                        </div>
+                      )}
+                      <div className="text-xs space-y-1">
+                        <p className="text-sm font-bold text-slate-900">{student.name}</p>
+                        <p className="text-slate-600">Class: {student.class} ({student.section}) • Roll: {student.rollNo || '—'}</p>
+                        <p className="font-mono text-emerald-800 font-semibold">Admission ID: {student.admissionNo}</p>
+                        {student.bloodGroup && <p className="text-rose-700 font-semibold">Blood Group: {student.bloodGroup}</p>}
+                        {student.branchName && <p className="text-slate-500">Campus: {student.branchName}</p>}
                       </div>
-                    )}
-                    <div className="text-xs space-y-1">
-                      <p className="text-sm font-bold text-slate-900">{student.name}</p>
-                      <p className="text-slate-600">Class: {student.class} ({student.section}) • Roll: {student.rollNo || '—'}</p>
-                      <p className="font-mono text-emerald-800 font-semibold">Admission ID: {student.admissionNo}</p>
-                      {student.branchName && <p className="text-slate-500">Campus: {student.branchName}</p>}
+                    </div>
+                    <div className="flex flex-col items-center justify-center rounded-xl border border-emerald-200 bg-white px-3.5 py-2.5 text-center shadow-2xs">
+                      <div className="grid grid-cols-5 gap-0.5 p-1 bg-white border border-slate-200 rounded">
+                        {Array.from({ length: 25 }).map((_, idx) => {
+                          const code = String(student.admissionNo || student.id || 'JH').charCodeAt(idx % Math.max(1, String(student.admissionNo || student.id || 'JH').length))
+                          const filled = idx % 2 === 0 ? (code + idx) % 3 !== 0 : (code * (idx + 1)) % 2 === 0
+                          return <span key={idx} className={`h-1.5 w-1.5 ${filled ? 'bg-slate-900' : 'bg-transparent'}`} />
+                        })}
+                      </div>
+                      <span className="mt-1 font-mono text-[9.5px] font-bold text-slate-600">{student.admissionNo || student.id}</span>
                     </div>
                   </div>
                 </div>

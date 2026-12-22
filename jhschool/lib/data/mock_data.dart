@@ -156,8 +156,14 @@ class AdminStudentItem {
   final String id;
   final String name;
   final String admissionNo;
+  final String rollNo;
   final String className;
   final String section;
+  final String? classId;
+  final String? sectionId;
+  final String branchId;
+  final String branchCode;
+  final String academicYear;
   final String gender;
   final String dob;
   final int age;
@@ -166,7 +172,9 @@ class AdminStudentItem {
   final String email;
   final String address;
   final String status;
+  final String accountStatus;
   final String avatar;
+  final String rawPhoto;
   final double attendanceRate;
   final String feesStatus;
 
@@ -174,8 +182,14 @@ class AdminStudentItem {
     required this.id,
     required this.name,
     required this.admissionNo,
+    this.rollNo = '',
     required this.className,
     required this.section,
+    this.classId,
+    this.sectionId,
+    this.branchId = '1',
+    this.branchCode = '',
+    this.academicYear = '2026-2027',
     required this.gender,
     required this.dob,
     required this.age,
@@ -184,7 +198,9 @@ class AdminStudentItem {
     required this.email,
     required this.address,
     this.status = 'Active',
+    this.accountStatus = 'Active',
     required this.avatar,
+    this.rawPhoto = '',
     this.attendanceRate = 96.5,
     this.feesStatus = 'Paid',
   });

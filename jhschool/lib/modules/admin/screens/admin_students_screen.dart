@@ -1,3 +1,4 @@
+import 'dart:convert';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_screenutil/flutter_screenutil.dart';
@@ -29,20 +30,27 @@ class _AdminStudentsScreenState extends State<AdminStudentsScreen>
 
   final TextEditingController _searchController = TextEditingController();
   late List<AdminStudentItem> _students;
-  final Set<String> _selectedStudentIds = {'adm-002'}; // Aisha Fathima checked in mockup
+  final Set<String> _selectedStudentIds = <String>{};
   AdminStudentItem? _selectedStudent;
   bool _isLoading = false;
+  bool _bulkBusy = false;
   String? _loadError;
   String? _loadedBranchId;
+  List<Map<String, dynamic>> _academicClasses = const [];
+  List<Map<String, dynamic>> _academicSections = const [];
+  List<Map<String, dynamic>> _branches = const [];
 
   String _activeTabFilter = 'All Students'; // 'All Students', 'Class Wise', 'Section Wise'
   String _selectedClassFilter = 'All';
+  String _selectedSectionFilter = 'All';
+  String _selectedStatusFilter = 'All'; // 'All', 'Active', 'Inactive', 'Deactivated'
+  String _sortBy = 'newest'; // 'newest', 'name', 'admission'
   String _activeDetailTab = 'Profile'; // 'Profile', 'Academic', 'Attendance', 'Fees'
 
   @override
   void initState() {
     super.initState();
-    _students = List.from(mockAdminStudentsList);
+    _students = widget.state.hasApiSession ? <AdminStudentItem>[] : List.from(mockAdminStudentsList);
     widget.state.addListener(_onStateChange);
     if (widget.state.hasApiSession) {
       _loadStudents();
@@ -102,13 +110,31 @@ class _AdminStudentsScreenState extends State<AdminStudentsScreen>
       _loadedBranchId = branchId;
     });
     try {
-      final live = await widget.state.adminService.fetchStudents(
-        branchId: branchId,
-      );
+      final results = await Future.wait<dynamic>([
+        widget.state.adminService.fetchStudents(branchId: branchId),
+        widget.state.adminService
+            .fetchStudentAcademicOptions(branchId: branchId)
+            .catchError((_) => <String, dynamic>{}),
+      ]);
       if (!mounted) return;
+      final live = results[0] as List<AdminStudentItem>;
+      final opts = results[1] as Map<String, dynamic>;
+      final clsList = ((opts['classes'] as List?) ?? const [])
+          .whereType<Map<String, dynamic>>()
+          .toList();
+      final secList = ((opts['sections'] as List?) ?? const [])
+          .whereType<Map<String, dynamic>>()
+          .toList();
+      final brList = ((opts['branches'] as List?) ?? const [])
+          .whereType<Map<String, dynamic>>()
+          .toList();
       setState(() {
         _isLoading = false;
         _students = live;
+        _academicClasses = clsList;
+        _academicSections = secList;
+        _branches = brList;
+        _selectedStudentIds.removeWhere((id) => !live.any((s) => s.id == id));
       });
     } catch (e) {
       if (!mounted) return;
@@ -140,43 +166,151 @@ class _AdminStudentsScreenState extends State<AdminStudentsScreen>
     );
   }
 
+  String get _defaultRealBranchId {
+    final active = widget.state.activeBranchId;
+    if (active.isNotEmpty && active != 'all') return active;
+    if (_branches.isNotEmpty) {
+      return (_branches.first['id'] ?? '1').toString();
+    }
+    return '1';
+  }
+
   List<AdminStudentItem> get _filteredStudents {
-    return _students.where((s) {
+    final filtered = _students.where((s) {
       final query = _searchController.text.trim().toLowerCase();
       final matchesQuery = query.isEmpty ||
           s.name.toLowerCase().contains(query) ||
           s.admissionNo.toLowerCase().contains(query) ||
+          s.rollNo.toLowerCase().contains(query) ||
+          s.parentName.toLowerCase().contains(query) ||
+          s.phone.toLowerCase().contains(query) ||
           s.className.toLowerCase().contains(query);
 
       if (!matchesQuery) return false;
 
-      if (_activeTabFilter == 'Class Wise' && _selectedClassFilter != 'All') {
-        return s.className.toLowerCase() == _selectedClassFilter.toLowerCase();
+      if (_selectedClassFilter != 'All' &&
+          s.className.toLowerCase() != _selectedClassFilter.toLowerCase()) {
+        return false;
+      }
+
+      if (_selectedSectionFilter != 'All' &&
+          s.section.toLowerCase() != _selectedSectionFilter.toLowerCase()) {
+        return false;
+      }
+
+      if (_selectedStatusFilter != 'All' &&
+          s.status.toLowerCase() != _selectedStatusFilter.toLowerCase()) {
+        return false;
       }
 
       return true;
     }).toList();
+
+    if (_sortBy == 'name') {
+      filtered.sort((a, b) => a.name.toLowerCase().compareTo(b.name.toLowerCase()));
+    } else if (_sortBy == 'admission') {
+      filtered.sort((a, b) => a.admissionNo.toLowerCase().compareTo(b.admissionNo.toLowerCase()));
+    }
+    return filtered;
   }
 
-  void _showAddStudentModal() {
-    final nameCtrl = TextEditingController();
+  String _sanitizeMobile10Digits(String raw) {
+    var digits = raw.replaceAll(RegExp(r'\D'), '');
+    if (digits.length > 10 && digits.startsWith('91')) {
+      digits = digits.substring(2);
+    }
+    if (digits.length > 10 && digits.startsWith('0')) {
+      digits = digits.substring(1);
+    }
+    return digits.length > 10 ? digits.substring(0, 10) : digits;
+  }
+
+  void _showAddStudentModal({AdminStudentItem? editing}) {
+    final isEdit = editing != null;
+    final nameCtrl = TextEditingController(text: editing?.name ?? '');
     final admCtrl = TextEditingController(
-      text: 'ADM00${1240 + _students.length}',
+      text: editing?.admissionNo ?? 'ADM-${DateTime.now().year}-${101 + _students.length}',
     );
-    final classCtrl = TextEditingController(text: 'Class 6');
-    final sectionCtrl = TextEditingController(text: 'A');
-    final parentCtrl = TextEditingController();
-    final phoneCtrl = TextEditingController();
-    final addressCtrl = TextEditingController(text: 'Kulakkudi Campus Area');
-    String selectedGender = 'Male';
+    final rollCtrl = TextEditingController(
+      text: (editing?.rollNo.isNotEmpty ?? false)
+          ? editing!.rollNo
+          : (editing?.admissionNo ?? '${101 + _students.length}'),
+    );
+    final classCtrl = TextEditingController(text: editing?.className ?? 'Class 6');
+    final sectionCtrl = TextEditingController(text: editing?.section ?? 'A');
+    final parentCtrl = TextEditingController(text: editing?.parentName ?? '');
+    final phoneCtrl = TextEditingController(
+      text: editing != null ? _sanitizeMobile10Digits(editing.phone) : '',
+    );
+    final emailCtrl = TextEditingController(text: editing?.email == '-' ? '' : (editing?.email ?? ''));
+    final addressCtrl = TextEditingController(
+      text: editing?.address == '-' ? '' : (editing?.address ?? 'Kulakkudi Campus Area'),
+    );
+    String selectedGender = (editing?.gender == 'Female') ? 'Female' : 'Male';
+    String selectedStatus = editing?.status ?? 'Active';
+    String selectedBranchId =
+        (editing?.branchId.isNotEmpty ?? false) && editing!.branchId != 'all'
+            ? editing.branchId
+            : _defaultRealBranchId;
+
+    String? selectedClassId = editing?.classId;
+    String? selectedSectionId = editing?.sectionId;
+
+    if (_academicClasses.isNotEmpty) {
+      final branchClasses = _academicClasses
+          .where((c) => (c['branchId'] ?? '').toString() == selectedBranchId)
+          .toList();
+      final matchedCls = branchClasses.cast<Map<String, dynamic>?>().firstWhere(
+            (c) =>
+                (selectedClassId != null && (c?['id'] ?? '').toString() == selectedClassId) ||
+                (c?['name'] ?? '').toString().toLowerCase() ==
+                    (editing?.className ?? '').toLowerCase(),
+            orElse: () => branchClasses.isNotEmpty ? branchClasses.first : null,
+          );
+      if (matchedCls != null) {
+        selectedClassId = (matchedCls['id'] ?? '').toString();
+        classCtrl.text = (matchedCls['name'] ?? '').toString();
+        final classSections = _academicSections
+            .where(
+              (s) =>
+                  (s['branchId'] ?? '').toString() == selectedBranchId &&
+                  (s['classId'] ?? '').toString() == selectedClassId,
+            )
+            .toList();
+        final matchedSec = classSections.cast<Map<String, dynamic>?>().firstWhere(
+              (s) =>
+                  (selectedSectionId != null && (s?['id'] ?? '').toString() == selectedSectionId) ||
+                  (s?['name'] ?? '').toString().toLowerCase() ==
+                      (editing?.section ?? '').toLowerCase(),
+              orElse: () => classSections.isNotEmpty ? classSections.first : null,
+            );
+        if (matchedSec != null) {
+          selectedSectionId = (matchedSec['id'] ?? '').toString();
+          sectionCtrl.text = (matchedSec['name'] ?? '').toString();
+        }
+      }
+    }
 
     showModalBottomSheet(
       context: context,
       isScrollControlled: true,
       backgroundColor: Colors.transparent,
       builder: (ctx) {
+        bool saving = false;
         return StatefulBuilder(
           builder: (context, setModalState) {
+            final branchClasses = _academicClasses
+                .where((c) => (c['branchId'] ?? '').toString() == selectedBranchId)
+                .toList();
+            final classSections = _academicSections
+                .where(
+                  (s) =>
+                      (s['branchId'] ?? '').toString() == selectedBranchId &&
+                      (selectedClassId == null ||
+                          (s['classId'] ?? '').toString() == selectedClassId),
+                )
+                .toList();
+
             return Container(
               decoration: BoxDecoration(
                 color: Colors.white,
@@ -219,58 +353,121 @@ class _AdminStudentsScreenState extends State<AdminStudentsScreen>
                             color: const Color(0xFF0284C7).withValues(alpha: 0.12),
                             shape: BoxShape.circle,
                           ),
-                          child: const Icon(
-                            Icons.person_add_alt_1_rounded,
-                            color: Color(0xFF0284C7),
+                          child: Icon(
+                            isEdit ? Icons.edit_rounded : Icons.person_add_alt_1_rounded,
+                            color: const Color(0xFF0284C7),
                             size: 22,
                           ),
                         ),
                         SizedBox(width: 10.w),
-                        Column(
-                          crossAxisAlignment: CrossAxisAlignment.start,
-                          children: [
-                            Text(
-                              'Add New Student',
-                              style: GoogleFonts.inter(
-                                fontSize: 17.sp,
-                                fontWeight: FontWeight.w900,
-                                color: const Color(0xFF0F172A),
+                        Expanded(
+                          child: Column(
+                            crossAxisAlignment: CrossAxisAlignment.start,
+                            children: [
+                              Text(
+                                isEdit ? 'Edit Student Record' : 'Add New Student',
+                                maxLines: 1,
+                                overflow: TextOverflow.ellipsis,
+                                style: GoogleFonts.inter(
+                                  fontSize: 17.sp,
+                                  fontWeight: FontWeight.w900,
+                                  color: const Color(0xFF0F172A),
+                                ),
                               ),
-                            ),
-                            Text(
-                              'Create a new admission record for student',
-                              style: GoogleFonts.inter(
-                                fontSize: 11.5.sp,
-                                color: const Color(0xFF64748B),
+                              Text(
+                                isEdit
+                                    ? 'Update ${editing.name} (${editing.admissionNo})'
+                                    : 'Create a new admission record for student',
+                                maxLines: 2,
+                                overflow: TextOverflow.ellipsis,
+                                style: GoogleFonts.inter(
+                                  fontSize: 11.5.sp,
+                                  color: const Color(0xFF64748B),
+                                ),
                               ),
-                            ),
-                          ],
+                            ],
+                          ),
                         ),
                       ],
                     ),
                     SizedBox(height: 16.h),
 
-                    // Student Name
+                    if (_branches.length > 1) ...[
+                      Text(
+                        'Campus / Branch',
+                        style: GoogleFonts.inter(
+                          fontSize: 12.sp,
+                          fontWeight: FontWeight.w700,
+                          color: const Color(0xFF334155),
+                        ),
+                      ),
+                      SizedBox(height: 6.h),
+                      Container(
+                        padding: EdgeInsets.symmetric(horizontal: 12.w),
+                        decoration: BoxDecoration(
+                          color: const Color(0xFFF8FAFC),
+                          borderRadius: BorderRadius.circular(14.r),
+                          border: Border.all(color: const Color(0xFFE2E8F0)),
+                        ),
+                        child: DropdownButtonHideUnderline(
+                          child: DropdownButton<String>(
+                            value: _branches.any((b) => b['id'].toString() == selectedBranchId)
+                                ? selectedBranchId
+                                : null,
+                            isExpanded: true,
+                            items: _branches.map((b) {
+                              return DropdownMenuItem(
+                                value: b['id'].toString(),
+                                child: Text('${b['name']} (${b['code']})'),
+                              );
+                            }).toList(),
+                            onChanged: (val) {
+                              if (val == null) return;
+                              setModalState(() {
+                                selectedBranchId = val;
+                                selectedClassId = null;
+                                selectedSectionId = null;
+                              });
+                            },
+                          ),
+                        ),
+                      ),
+                      SizedBox(height: 12.h),
+                    ],
+
                     _modalTextField(
                       controller: nameCtrl,
-                      label: 'Student Full Name',
+                      label: 'Student Full Name *',
                       hint: 'e.g. Arshad Ali',
                       icon: Icons.person_outline_rounded,
                     ),
                     SizedBox(height: 12.h),
 
-                    // Admission No & Gender Row
                     Row(
                       children: [
                         Expanded(
                           child: _modalTextField(
                             controller: admCtrl,
-                            label: 'Admission No.',
+                            label: 'Admission No *',
                             hint: 'ADM001234',
                             icon: Icons.badge_outlined,
                           ),
                         ),
-                        SizedBox(width: 12.w),
+                        SizedBox(width: 10.w),
+                        Expanded(
+                          child: _modalTextField(
+                            controller: rollCtrl,
+                            label: 'Roll No',
+                            hint: '101',
+                            icon: Icons.numbers_rounded,
+                          ),
+                        ),
+                      ],
+                    ),
+                    SizedBox(height: 12.h),
+
+                    Row(
+                      children: [
                         Expanded(
                           child: Column(
                             crossAxisAlignment: CrossAxisAlignment.start,
@@ -295,23 +492,50 @@ class _AdminStudentsScreenState extends State<AdminStudentsScreen>
                                   child: DropdownButton<String>(
                                     value: selectedGender,
                                     isExpanded: true,
-                                    icon: const Icon(Icons.keyboard_arrow_down_rounded),
                                     items: ['Male', 'Female'].map((g) {
-                                      return DropdownMenuItem(
-                                        value: g,
-                                        child: Text(
-                                          g,
-                                          style: GoogleFonts.inter(
-                                            fontSize: 13.sp,
-                                            fontWeight: FontWeight.w600,
-                                          ),
-                                        ),
-                                      );
+                                      return DropdownMenuItem(value: g, child: Text(g));
                                     }).toList(),
                                     onChanged: (val) {
-                                      if (val != null) {
-                                        setModalState(() => selectedGender = val);
-                                      }
+                                      if (val != null) setModalState(() => selectedGender = val);
+                                    },
+                                  ),
+                                ),
+                              ),
+                            ],
+                          ),
+                        ),
+                        SizedBox(width: 10.w),
+                        Expanded(
+                          child: Column(
+                            crossAxisAlignment: CrossAxisAlignment.start,
+                            children: [
+                              Text(
+                                'Status',
+                                style: GoogleFonts.inter(
+                                  fontSize: 12.sp,
+                                  fontWeight: FontWeight.w700,
+                                  color: const Color(0xFF334155),
+                                ),
+                              ),
+                              SizedBox(height: 6.h),
+                              Container(
+                                padding: EdgeInsets.symmetric(horizontal: 10.w),
+                                decoration: BoxDecoration(
+                                  color: const Color(0xFFF8FAFC),
+                                  borderRadius: BorderRadius.circular(14.r),
+                                  border: Border.all(color: const Color(0xFFE2E8F0)),
+                                ),
+                                child: DropdownButtonHideUnderline(
+                                  child: DropdownButton<String>(
+                                    value: ['Active', 'Inactive', 'Deactivated'].contains(selectedStatus)
+                                        ? selectedStatus
+                                        : 'Active',
+                                    isExpanded: true,
+                                    items: ['Active', 'Inactive', 'Deactivated'].map((st) {
+                                      return DropdownMenuItem(value: st, child: Text(st));
+                                    }).toList(),
+                                    onChanged: (val) {
+                                      if (val != null) setModalState(() => selectedStatus = val);
                                     },
                                   ),
                                 ),
@@ -323,31 +547,139 @@ class _AdminStudentsScreenState extends State<AdminStudentsScreen>
                     ),
                     SizedBox(height: 12.h),
 
-                    // Class & Section Row
-                    Row(
-                      children: [
-                        Expanded(
-                          child: _modalTextField(
-                            controller: classCtrl,
-                            label: 'Class',
-                            hint: 'e.g. Class 6',
-                            icon: Icons.school_outlined,
+                    if (branchClasses.isNotEmpty)
+                      Row(
+                        children: [
+                          Expanded(
+                            child: Column(
+                              crossAxisAlignment: CrossAxisAlignment.start,
+                              children: [
+                                Text(
+                                  'Class *',
+                                  style: GoogleFonts.inter(
+                                    fontSize: 12.sp,
+                                    fontWeight: FontWeight.w700,
+                                    color: const Color(0xFF334155),
+                                  ),
+                                ),
+                                SizedBox(height: 6.h),
+                                Container(
+                                  padding: EdgeInsets.symmetric(horizontal: 10.w),
+                                  decoration: BoxDecoration(
+                                    color: const Color(0xFFF8FAFC),
+                                    borderRadius: BorderRadius.circular(14.r),
+                                    border: Border.all(color: const Color(0xFFE2E8F0)),
+                                  ),
+                                  child: DropdownButtonHideUnderline(
+                                    child: DropdownButton<String>(
+                                      value: branchClasses.any((c) => c['id'].toString() == selectedClassId)
+                                          ? selectedClassId
+                                          : null,
+                                      hint: const Text('Select class'),
+                                      isExpanded: true,
+                                      items: branchClasses.map((c) {
+                                        return DropdownMenuItem(
+                                          value: c['id'].toString(),
+                                          child: Text(c['name'].toString()),
+                                        );
+                                      }).toList(),
+                                      onChanged: (val) {
+                                        final chosen = branchClasses.firstWhere(
+                                          (c) => c['id'].toString() == val,
+                                          orElse: () => {},
+                                        );
+                                        setModalState(() {
+                                          selectedClassId = val;
+                                          classCtrl.text = (chosen['name'] ?? '').toString();
+                                          selectedSectionId = null;
+                                          sectionCtrl.text = '';
+                                        });
+                                      },
+                                    ),
+                                  ),
+                                ),
+                              ],
+                            ),
                           ),
-                        ),
-                        SizedBox(width: 12.w),
-                        Expanded(
-                          child: _modalTextField(
-                            controller: sectionCtrl,
-                            label: 'Section',
-                            hint: 'e.g. A',
-                            icon: Icons.meeting_room_outlined,
+                          SizedBox(width: 10.w),
+                          Expanded(
+                            child: Column(
+                              crossAxisAlignment: CrossAxisAlignment.start,
+                              children: [
+                                Text(
+                                  'Section *',
+                                  style: GoogleFonts.inter(
+                                    fontSize: 12.sp,
+                                    fontWeight: FontWeight.w700,
+                                    color: const Color(0xFF334155),
+                                  ),
+                                ),
+                                SizedBox(height: 6.h),
+                                Container(
+                                  padding: EdgeInsets.symmetric(horizontal: 10.w),
+                                  decoration: BoxDecoration(
+                                    color: const Color(0xFFF8FAFC),
+                                    borderRadius: BorderRadius.circular(14.r),
+                                    border: Border.all(color: const Color(0xFFE2E8F0)),
+                                  ),
+                                  child: DropdownButtonHideUnderline(
+                                    child: DropdownButton<String>(
+                                      value: classSections.any((s) => s['id'].toString() == selectedSectionId)
+                                          ? selectedSectionId
+                                          : null,
+                                      hint: const Text('Select section'),
+                                      isExpanded: true,
+                                      items: classSections.map((s) {
+                                        return DropdownMenuItem(
+                                          value: s['id'].toString(),
+                                          child: Text(
+                                            '${s['name']} (${s['filled'] ?? 0}/${s['capacity'] ?? 0})',
+                                            overflow: TextOverflow.ellipsis,
+                                          ),
+                                        );
+                                      }).toList(),
+                                      onChanged: (val) {
+                                        final chosen = classSections.firstWhere(
+                                          (s) => s['id'].toString() == val,
+                                          orElse: () => {},
+                                        );
+                                        setModalState(() {
+                                          selectedSectionId = val;
+                                          sectionCtrl.text = (chosen['name'] ?? '').toString();
+                                        });
+                                      },
+                                    ),
+                                  ),
+                                ),
+                              ],
+                            ),
                           ),
-                        ),
-                      ],
-                    ),
+                        ],
+                      )
+                    else
+                      Row(
+                        children: [
+                          Expanded(
+                            child: _modalTextField(
+                              controller: classCtrl,
+                              label: 'Class',
+                              hint: 'e.g. Class 6',
+                              icon: Icons.school_outlined,
+                            ),
+                          ),
+                          SizedBox(width: 12.w),
+                          Expanded(
+                            child: _modalTextField(
+                              controller: sectionCtrl,
+                              label: 'Section',
+                              hint: 'e.g. A',
+                              icon: Icons.meeting_room_outlined,
+                            ),
+                          ),
+                        ],
+                      ),
                     SizedBox(height: 12.h),
 
-                    // Parent Name & Phone
                     _modalTextField(
                       controller: parentCtrl,
                       label: 'Parent / Guardian Name',
@@ -358,10 +690,19 @@ class _AdminStudentsScreenState extends State<AdminStudentsScreen>
 
                     _modalTextField(
                       controller: phoneCtrl,
-                      label: 'Contact Phone Number',
-                      hint: '+91 98765 43210',
+                      label: 'Contact Phone * (10 digits)',
+                      hint: '9876543210',
                       icon: Icons.phone_outlined,
                       keyboardType: TextInputType.phone,
+                    ),
+                    SizedBox(height: 12.h),
+
+                    _modalTextField(
+                      controller: emailCtrl,
+                      label: 'Email (Optional)',
+                      hint: 'student@example.com',
+                      icon: Icons.email_outlined,
+                      keyboardType: TextInputType.emailAddress,
                     ),
                     SizedBox(height: 12.h),
 
@@ -373,12 +714,11 @@ class _AdminStudentsScreenState extends State<AdminStudentsScreen>
                     ),
                     SizedBox(height: 20.h),
 
-                    // Action Buttons
                     Row(
                       children: [
                         Expanded(
                           child: OutlinedButton(
-                            onPressed: () => Navigator.pop(ctx),
+                            onPressed: saving ? null : () => Navigator.pop(ctx),
                             style: OutlinedButton.styleFrom(
                               padding: EdgeInsets.symmetric(vertical: 13.h),
                               shape: RoundedRectangleBorder(
@@ -399,100 +739,120 @@ class _AdminStudentsScreenState extends State<AdminStudentsScreen>
                         Expanded(
                           flex: 2,
                           child: ElevatedButton(
-                            onPressed: () async {
-                              final name = nameCtrl.text.trim();
-                              if (name.isEmpty) {
-                                ScaffoldMessenger.of(context).showSnackBar(
-                                  const SnackBar(
-                                    content: Text('Please enter student name'),
-                                    backgroundColor: Colors.red,
-                                  ),
-                                );
-                                return;
-                              }
-
-                              final newStudent = AdminStudentItem(
-                                id: 'adm-${DateTime.now().millisecondsSinceEpoch}',
-                                name: name,
-                                admissionNo: admCtrl.text.trim().isNotEmpty
-                                    ? admCtrl.text.trim()
-                                    : 'ADM00${1240 + _students.length}',
-                                className: classCtrl.text.trim().isNotEmpty
-                                    ? classCtrl.text.trim()
-                                    : 'Class 6',
-                                section: sectionCtrl.text.trim().isNotEmpty
-                                    ? sectionCtrl.text.trim()
-                                    : 'A',
-                                gender: selectedGender,
-                                dob: '10 Jan 2014',
-                                age: 12,
-                                parentName: parentCtrl.text.trim().isNotEmpty
-                                    ? parentCtrl.text.trim()
-                                    : 'Parent Guardian',
-                                phone: phoneCtrl.text.trim().isNotEmpty
-                                    ? phoneCtrl.text.trim()
-                                    : '+91 98765 00000',
-                                email: '${name.toLowerCase().replaceAll(' ', '')}@gmail.com',
-                                address: addressCtrl.text.trim(),
-                                status: 'Active',
-                                avatar: selectedGender == 'Female'
-                                    ? 'https://images.unsplash.com/photo-1534528741775-53994a69daeb?w=250&auto=format&fit=crop&q=80'
-                                    : 'https://images.unsplash.com/photo-1544717305-2782549b5136?w=250&auto=format&fit=crop&q=80',
-                              );
-
-                              AdminStudentItem saved = newStudent;
-                              if (widget.state.hasApiSession) {
-                                try {
-                                  saved = await widget.state.adminService.createStudent(
-                                    newStudent,
-                                    branchId: widget.state.activeBranchId,
-                                  );
-                                } catch (e) {
-                                  if (!mounted) return;
-                                  ScaffoldMessenger.of(this.context).showSnackBar(
-                                    SnackBar(
-                                      content: Text(
-                                        e.toString().replaceFirst(RegExp(r'^ApiException\(\d+\):\s*'), ''),
-                                      ),
-                                      backgroundColor: Colors.red,
-                                    ),
-                                  );
-                                  return;
-                                }
-                              }
-
-                              if (!mounted) return;
-                              setState(() {
-                                _students.insert(0, saved);
-                              });
-
-                              if (ctx.mounted) Navigator.pop(ctx);
-                              ScaffoldMessenger.of(this.context).showSnackBar(
-                                SnackBar(
-                                  content: Row(
-                                    children: [
-                                      const Icon(
-                                        Icons.check_circle_rounded,
-                                        color: Colors.white,
-                                        size: 18,
-                                      ),
-                                      SizedBox(width: 8.w),
-                                      Text(
-                                        'Student $name added successfully!',
-                                        style: GoogleFonts.inter(
-                                          fontWeight: FontWeight.w700,
+                            onPressed: saving
+                                ? null
+                                : () async {
+                                    final name = nameCtrl.text.trim();
+                                    final admNo = admCtrl.text.trim();
+                                    final cleanPhone = _sanitizeMobile10Digits(phoneCtrl.text);
+                                    if (name.isEmpty || admNo.isEmpty) {
+                                      ScaffoldMessenger.of(this.context).showSnackBar(
+                                        const SnackBar(
+                                          content: Text('Please enter student name and admission number'),
+                                          backgroundColor: Colors.red,
                                         ),
+                                      );
+                                      return;
+                                    }
+                                    if (widget.state.hasApiSession &&
+                                        cleanPhone.isNotEmpty &&
+                                        !RegExp(r'^\d{10}$').hasMatch(cleanPhone)) {
+                                      ScaffoldMessenger.of(this.context).showSnackBar(
+                                        const SnackBar(
+                                          content: Text('Contact Phone must be a valid 10-digit mobile number'),
+                                          backgroundColor: Colors.red,
+                                        ),
+                                      );
+                                      return;
+                                    }
+
+                                    setModalState(() => saving = true);
+                                    final item = AdminStudentItem(
+                                      id: isEdit ? editing.id : 'adm-${DateTime.now().millisecondsSinceEpoch}',
+                                      name: name,
+                                      admissionNo: admNo,
+                                      rollNo: rollCtrl.text.trim().isNotEmpty ? rollCtrl.text.trim() : admNo,
+                                      className: classCtrl.text.trim().isNotEmpty ? classCtrl.text.trim() : 'Class 6',
+                                      section: sectionCtrl.text.trim().isNotEmpty ? sectionCtrl.text.trim() : 'A',
+                                      classId: selectedClassId,
+                                      sectionId: selectedSectionId,
+                                      branchId: selectedBranchId,
+                                      branchCode: editing?.branchCode ?? '',
+                                      academicYear: editing?.academicYear ?? '2026-2027',
+                                      gender: selectedGender,
+                                      dob: editing?.dob ?? '10 Jan 2014',
+                                      age: editing?.age ?? 12,
+                                      parentName: parentCtrl.text.trim().isNotEmpty
+                                          ? parentCtrl.text.trim()
+                                          : 'Parent Guardian',
+                                      phone: cleanPhone.isNotEmpty ? cleanPhone : '9876500000',
+                                      email: emailCtrl.text.trim(),
+                                      address: addressCtrl.text.trim(),
+                                      status: selectedStatus,
+                                      accountStatus: selectedStatus == 'Deactivated' ? 'Deactivated' : 'Active',
+                                      avatar: editing?.avatar ?? '',
+                                      rawPhoto: editing?.rawPhoto ?? '',
+                                      attendanceRate: editing?.attendanceRate ?? 96.5,
+                                      feesStatus: editing?.feesStatus ?? 'Paid',
+                                    );
+
+                                    AdminStudentItem saved = item;
+                                    if (widget.state.hasApiSession) {
+                                      try {
+                                        saved = isEdit
+                                            ? await widget.state.adminService.updateStudent(
+                                                item,
+                                                branchId: selectedBranchId,
+                                              )
+                                            : await widget.state.adminService.createStudent(
+                                                item,
+                                                branchId: selectedBranchId,
+                                              );
+                                      } catch (e) {
+                                        setModalState(() => saving = false);
+                                        if (!mounted) return;
+                                        ScaffoldMessenger.of(this.context).showSnackBar(
+                                          SnackBar(
+                                            content: Text(
+                                              e.toString().replaceFirst(RegExp(r'^ApiException\(\d+\):\s*'), ''),
+                                            ),
+                                            backgroundColor: Colors.red,
+                                          ),
+                                        );
+                                        return;
+                                      }
+                                    }
+
+                                    if (!mounted) return;
+                                    setState(() {
+                                      if (isEdit) {
+                                        final idx = _students.indexWhere((s) => s.id == saved.id);
+                                        if (idx >= 0) _students[idx] = saved;
+                                        if (_selectedStudent?.id == saved.id) {
+                                          _selectedStudent = saved;
+                                        }
+                                      } else {
+                                        _students.insert(0, saved);
+                                      }
+                                    });
+
+                                    if (ctx.mounted) Navigator.pop(ctx);
+                                    if (widget.state.hasApiSession) {
+                                      _loadStudents();
+                                    }
+                                    ScaffoldMessenger.of(this.context).showSnackBar(
+                                      SnackBar(
+                                        content: Text(
+                                          isEdit
+                                              ? 'Student $name updated successfully!'
+                                              : 'Student $name added successfully!',
+                                          style: GoogleFonts.inter(fontWeight: FontWeight.w700),
+                                        ),
+                                        backgroundColor: const Color(0xFF16A34A),
+                                        behavior: SnackBarBehavior.floating,
                                       ),
-                                    ],
-                                  ),
-                                  backgroundColor: const Color(0xFF16A34A),
-                                  behavior: SnackBarBehavior.floating,
-                                  shape: RoundedRectangleBorder(
-                                    borderRadius: BorderRadius.circular(12.r),
-                                  ),
-                                ),
-                              );
-                            },
+                                    );
+                                  },
                             style: ElevatedButton.styleFrom(
                               backgroundColor: const Color(0xFF1D4ED8),
                               padding: EdgeInsets.symmetric(vertical: 13.h),
@@ -504,14 +864,14 @@ class _AdminStudentsScreenState extends State<AdminStudentsScreen>
                             child: Row(
                               mainAxisAlignment: MainAxisAlignment.center,
                               children: [
-                                const Icon(
-                                  Icons.add_circle_outline_rounded,
+                                Icon(
+                                  isEdit ? Icons.save_rounded : Icons.add_circle_outline_rounded,
                                   color: Colors.white,
                                   size: 18,
                                 ),
                                 SizedBox(width: 6.w),
                                 Text(
-                                  'Save Student',
+                                  saving ? 'Saving...' : (isEdit ? 'Update Student' : 'Save Student'),
                                   style: GoogleFonts.inter(
                                     color: Colors.white,
                                     fontWeight: FontWeight.w900,
@@ -703,6 +1063,11 @@ class _AdminStudentsScreenState extends State<AdminStudentsScreen>
                     animation: _filterAnim,
                     child: _buildFilterPills(),
                   ),
+
+                  if (_selectedStudentIds.isNotEmpty) ...[
+                    SizedBox(height: 12.h),
+                    _buildBulkSelectionBar(filtered),
+                  ],
 
                   SizedBox(height: 14.h),
 
@@ -1084,16 +1449,21 @@ class _AdminStudentsScreenState extends State<AdminStudentsScreen>
                 ),
               ),
             ),
-          Container(
-            padding: EdgeInsets.all(7.w),
-            decoration: BoxDecoration(
-              color: const Color(0xFF0284C7),
-              borderRadius: BorderRadius.circular(10.r),
-            ),
-            child: Icon(
-              Icons.tune_rounded,
-              color: Colors.white,
-              size: 16.sp,
+          GestureDetector(
+            onTap: _showAdvancedFilterSheet,
+            child: Container(
+              padding: EdgeInsets.all(7.w),
+              decoration: BoxDecoration(
+                color: (_selectedStatusFilter != 'All' || _sortBy != 'newest')
+                    ? const Color(0xFF1D4ED8)
+                    : const Color(0xFF0284C7),
+                borderRadius: BorderRadius.circular(10.r),
+              ),
+              child: Icon(
+                Icons.tune_rounded,
+                color: Colors.white,
+                size: 16.sp,
+              ),
             ),
           ),
         ],
@@ -1103,10 +1473,10 @@ class _AdminStudentsScreenState extends State<AdminStudentsScreen>
 
   /// 4 Metric Counter Cards (Total, Male, Female, Active)
   Widget _buildMetricCounterCards() {
-    int total = _students.length;
-    int male = _students.where((s) => s.gender.toLowerCase() == 'male').length;
-    int female = _students.where((s) => s.gender.toLowerCase() == 'female').length;
-    int active = _students.where((s) => s.status.toLowerCase() == 'active').length;
+    final total = _students.length;
+    final male = _students.where((s) => s.gender.toLowerCase() == 'male').length;
+    final female = _students.where((s) => s.gender.toLowerCase() == 'female').length;
+    final active = _students.where((s) => s.status.toLowerCase() == 'active').length;
 
     return Row(
       children: [
@@ -1115,7 +1485,7 @@ class _AdminStudentsScreenState extends State<AdminStudentsScreen>
           iconColor: const Color(0xFF0284C7),
           bgColor: const Color(0xFFE0F2FE),
           label: 'Total',
-          count: total > 100 ? _formatNumber(1248) : '$total',
+          count: '$total',
         ),
         SizedBox(width: 8.w),
         _metricCard(
@@ -1123,7 +1493,7 @@ class _AdminStudentsScreenState extends State<AdminStudentsScreen>
           iconColor: const Color(0xFF0284C7),
           bgColor: const Color(0xFFE0F2FE),
           label: 'Male',
-          count: total > 100 ? '620' : '$male',
+          count: '$male',
         ),
         SizedBox(width: 8.w),
         _metricCard(
@@ -1131,7 +1501,7 @@ class _AdminStudentsScreenState extends State<AdminStudentsScreen>
           iconColor: const Color(0xFFEC4899),
           bgColor: const Color(0xFFFCE7F3),
           label: 'Female',
-          count: total > 100 ? '628' : '$female',
+          count: '$female',
         ),
         SizedBox(width: 8.w),
         _metricCard(
@@ -1139,7 +1509,7 @@ class _AdminStudentsScreenState extends State<AdminStudentsScreen>
           iconColor: const Color(0xFF16A34A),
           bgColor: const Color(0xFFDCFCE7),
           label: 'Active',
-          count: total > 100 ? _formatNumber(1198) : '$active',
+          count: '$active',
         ),
       ],
     );
@@ -1222,17 +1592,23 @@ class _AdminStudentsScreenState extends State<AdminStudentsScreen>
     final isSelected = _activeTabFilter == title;
     final displayText = title == 'Class Wise' && _selectedClassFilter != 'All'
         ? 'Class: $_selectedClassFilter'
-        : title;
+        : (title == 'Section Wise' && _selectedSectionFilter != 'All'
+            ? 'Section: $_selectedSectionFilter'
+            : title);
 
     return BouncyTouchCard(
       onTap: () {
         HapticFeedback.lightImpact();
         if (title == 'Class Wise') {
           _showClassFilterPicker();
+        } else if (title == 'Section Wise') {
+          _showSectionFilterPicker();
         } else {
           setState(() {
             _activeTabFilter = title;
             _selectedClassFilter = 'All';
+            _selectedSectionFilter = 'All';
+            _selectedStatusFilter = 'All';
           });
         }
       },
@@ -1280,7 +1656,12 @@ class _AdminStudentsScreenState extends State<AdminStudentsScreen>
       context: context,
       backgroundColor: Colors.transparent,
       builder: (ctx) {
-        final classes = ['All', 'Class 6', 'Class 7', 'Class 8', 'UKG'];
+        final dynamicClasses = <String>{
+          ..._academicClasses.map((c) => (c['name'] ?? '').toString().trim()).where((e) => e.isNotEmpty),
+          ..._students.map((s) => s.className.trim()).where((e) => e.isNotEmpty && e != 'Class'),
+        }.toList()
+          ..sort();
+        final classes = ['All', ...dynamicClasses];
         return Container(
           decoration: BoxDecoration(
             color: Colors.white,
@@ -1327,6 +1708,518 @@ class _AdminStudentsScreenState extends State<AdminStudentsScreen>
           ),
         );
       },
+    );
+  }
+
+  void _showSectionFilterPicker() {
+    showModalBottomSheet(
+      context: context,
+      backgroundColor: Colors.transparent,
+      builder: (ctx) {
+        final dynamicSections = <String>{
+          ..._academicSections.map((s) => (s['name'] ?? '').toString().trim()).where((e) => e.isNotEmpty),
+          ..._students.map((s) => s.section.trim()).where((e) => e.isNotEmpty),
+        }.toList()
+          ..sort();
+        final sections = ['All', ...dynamicSections];
+        return Container(
+          decoration: BoxDecoration(
+            color: Colors.white,
+            borderRadius: BorderRadius.vertical(top: Radius.circular(24.r)),
+          ),
+          padding: EdgeInsets.fromLTRB(20.w, 16.h, 20.w, 24.h),
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Text(
+                'Filter by Section',
+                style: GoogleFonts.inter(
+                  fontSize: 16.sp,
+                  fontWeight: FontWeight.w900,
+                  color: const Color(0xFF0F172A),
+                ),
+              ),
+              SizedBox(height: 12.h),
+              Wrap(
+                spacing: 10.w,
+                runSpacing: 10.h,
+                children: sections.map((sec) {
+                  final isSec = _selectedSectionFilter == sec;
+                  return ChoiceChip(
+                    label: Text(sec == 'All' ? 'All Sections' : 'Section $sec'),
+                    selected: isSec,
+                    onSelected: (_) {
+                      setState(() {
+                        _selectedSectionFilter = sec;
+                        _activeTabFilter = 'Section Wise';
+                      });
+                      Navigator.pop(ctx);
+                    },
+                    selectedColor: const Color(0xFF1D4ED8),
+                    labelStyle: GoogleFonts.inter(
+                      color: isSec ? Colors.white : const Color(0xFF334155),
+                      fontWeight: FontWeight.w700,
+                    ),
+                  );
+                }).toList(),
+              ),
+            ],
+          ),
+        );
+      },
+    );
+  }
+
+  void _showAdvancedFilterSheet() {
+    showModalBottomSheet(
+      context: context,
+      backgroundColor: Colors.transparent,
+      builder: (ctx) {
+        return Container(
+          decoration: BoxDecoration(
+            color: Colors.white,
+            borderRadius: BorderRadius.vertical(top: Radius.circular(24.r)),
+          ),
+          padding: EdgeInsets.fromLTRB(20.w, 16.h, 20.w, 24.h),
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Text(
+                'Filter & Sort Students',
+                style: GoogleFonts.inter(
+                  fontSize: 16.sp,
+                  fontWeight: FontWeight.w900,
+                  color: const Color(0xFF0F172A),
+                ),
+              ),
+              SizedBox(height: 12.h),
+              Text(
+                'Account Status',
+                style: GoogleFonts.inter(fontSize: 12.sp, fontWeight: FontWeight.w700, color: const Color(0xFF475569)),
+              ),
+              SizedBox(height: 8.h),
+              Wrap(
+                spacing: 8.w,
+                children: ['All', 'Active', 'Inactive', 'Deactivated'].map((st) {
+                  final sel = _selectedStatusFilter == st;
+                  return ChoiceChip(
+                    label: Text(st),
+                    selected: sel,
+                    selectedColor: const Color(0xFF1D4ED8),
+                    labelStyle: GoogleFonts.inter(
+                      color: sel ? Colors.white : const Color(0xFF334155),
+                      fontWeight: FontWeight.w700,
+                    ),
+                    onSelected: (_) {
+                      setState(() => _selectedStatusFilter = st);
+                      Navigator.pop(ctx);
+                    },
+                  );
+                }).toList(),
+              ),
+              SizedBox(height: 14.h),
+              Text(
+                'Sort Order',
+                style: GoogleFonts.inter(fontSize: 12.sp, fontWeight: FontWeight.w700, color: const Color(0xFF475569)),
+              ),
+              SizedBox(height: 8.h),
+              Wrap(
+                spacing: 8.w,
+                children: const [
+                  MapEntry('newest', 'Newest'),
+                  MapEntry('name', 'Name A–Z'),
+                  MapEntry('admission', 'Admission No'),
+                ].map((entry) {
+                  final sel = _sortBy == entry.key;
+                  return ChoiceChip(
+                    label: Text(entry.value),
+                    selected: sel,
+                    selectedColor: const Color(0xFF0F172A),
+                    labelStyle: GoogleFonts.inter(
+                      color: sel ? Colors.white : const Color(0xFF334155),
+                      fontWeight: FontWeight.w700,
+                    ),
+                    onSelected: (_) {
+                      setState(() => _sortBy = entry.key);
+                      Navigator.pop(ctx);
+                    },
+                  );
+                }).toList(),
+              ),
+            ],
+          ),
+        );
+      },
+    );
+  }
+
+  Widget _buildBulkSelectionBar(List<AdminStudentItem> filtered) {
+    final allSelected = filtered.isNotEmpty && filtered.every((s) => _selectedStudentIds.contains(s.id));
+    return Container(
+      padding: EdgeInsets.symmetric(horizontal: 12.w, vertical: 10.h),
+      decoration: BoxDecoration(
+        color: const Color(0xFFEFF6FF),
+        borderRadius: BorderRadius.circular(16.r),
+        border: Border.all(color: const Color(0xFF93C5FD)),
+      ),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Row(
+            mainAxisAlignment: MainAxisAlignment.spaceBetween,
+            children: [
+              Text(
+                '${_selectedStudentIds.length} student(s) selected',
+                style: GoogleFonts.inter(
+                  fontSize: 12.5.sp,
+                  fontWeight: FontWeight.w800,
+                  color: const Color(0xFF1E3A8A),
+                ),
+              ),
+              Row(
+                children: [
+                  TextButton(
+                    onPressed: () {
+                      setState(() {
+                        if (allSelected) {
+                          _selectedStudentIds.clear();
+                        } else {
+                          _selectedStudentIds.addAll(filtered.map((s) => s.id));
+                        }
+                      });
+                    },
+                    child: Text(allSelected ? 'Deselect All' : 'Select All'),
+                  ),
+                  TextButton(
+                    onPressed: () => setState(() => _selectedStudentIds.clear()),
+                    child: const Text('Clear'),
+                  ),
+                ],
+              ),
+            ],
+          ),
+          Wrap(
+            spacing: 8.w,
+            runSpacing: 6.h,
+            children: [
+              ElevatedButton.icon(
+                onPressed: _bulkBusy ? null : _showBulkPromoteSheet,
+                icon: const Icon(Icons.swap_horiz_rounded, size: 16),
+                label: const Text('Promote / Transfer'),
+                style: ElevatedButton.styleFrom(
+                  backgroundColor: const Color(0xFF1D4ED8),
+                  foregroundColor: Colors.white,
+                  textStyle: GoogleFonts.inter(fontSize: 11.5.sp, fontWeight: FontWeight.w700),
+                ),
+              ),
+              OutlinedButton.icon(
+                onPressed: _bulkBusy ? null : () => _applyBulkStatus('Active'),
+                icon: const Icon(Icons.check_circle_outline_rounded, size: 16, color: Color(0xFF15803D)),
+                label: const Text('Activate'),
+              ),
+              OutlinedButton.icon(
+                onPressed: _bulkBusy ? null : () => _applyBulkStatus('Deactivated'),
+                icon: const Icon(Icons.power_settings_new_rounded, size: 16, color: Color(0xFFB45309)),
+                label: const Text('Deactivate'),
+              ),
+            ],
+          ),
+        ],
+      ),
+    );
+  }
+
+  Future<void> _applyBulkStatus(String status) async {
+    if (_selectedStudentIds.isEmpty) return;
+    setState(() => _bulkBusy = true);
+    try {
+      if (widget.state.hasApiSession) {
+        final updated = await widget.state.adminService.bulkUpdateStudentStatus(
+          _selectedStudentIds.toList(),
+          status: status,
+        );
+        if (!mounted) return;
+        final map = {for (final s in updated) s.id: s};
+        setState(() {
+          _students = _students.map((s) => map[s.id] ?? s).toList();
+          _selectedStudentIds.clear();
+          _bulkBusy = false;
+        });
+      } else {
+        setState(() {
+          _students = _students.map((s) {
+            if (!_selectedStudentIds.contains(s.id)) return s;
+            return AdminStudentItem(
+              id: s.id,
+              name: s.name,
+              admissionNo: s.admissionNo,
+              rollNo: s.rollNo,
+              className: s.className,
+              section: s.section,
+              classId: s.classId,
+              sectionId: s.sectionId,
+              branchId: s.branchId,
+              branchCode: s.branchCode,
+              academicYear: s.academicYear,
+              gender: s.gender,
+              dob: s.dob,
+              age: s.age,
+              parentName: s.parentName,
+              phone: s.phone,
+              email: s.email,
+              address: s.address,
+              status: status,
+              accountStatus: status == 'Deactivated' ? 'Deactivated' : 'Active',
+              avatar: s.avatar,
+              rawPhoto: s.rawPhoto,
+              attendanceRate: s.attendanceRate,
+              feesStatus: s.feesStatus,
+            );
+          }).toList();
+          _selectedStudentIds.clear();
+          _bulkBusy = false;
+        });
+      }
+      if (!mounted) return;
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(
+          content: Text('Updated students to $status'),
+          backgroundColor: const Color(0xFF16A34A),
+        ),
+      );
+    } catch (e) {
+      if (!mounted) return;
+      setState(() => _bulkBusy = false);
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(
+          content: Text(e.toString().replaceFirst(RegExp(r'^ApiException\(\d+\):\s*'), '')),
+          backgroundColor: Colors.red,
+        ),
+      );
+    }
+  }
+
+  void _showBulkPromoteSheet() {
+    String targetBranchId = _defaultRealBranchId;
+    String? targetClassId;
+    String? targetSectionId;
+    final yearCtrl = TextEditingController(text: '2026-2027');
+
+    showModalBottomSheet(
+      context: context,
+      isScrollControlled: true,
+      backgroundColor: Colors.transparent,
+      builder: (ctx) {
+        bool submitting = false;
+        return StatefulBuilder(
+          builder: (context, setModalState) {
+            final branchClasses = _academicClasses
+                .where((c) => (c['branchId'] ?? '').toString() == targetBranchId)
+                .toList();
+            final classSections = _academicSections
+                .where(
+                  (s) =>
+                      (s['branchId'] ?? '').toString() == targetBranchId &&
+                      (targetClassId == null || (s['classId'] ?? '').toString() == targetClassId),
+                )
+                .toList();
+
+            return Container(
+              decoration: BoxDecoration(
+                color: Colors.white,
+                borderRadius: BorderRadius.vertical(top: Radius.circular(24.r)),
+              ),
+              padding: EdgeInsets.only(
+                top: 18.h,
+                left: 20.w,
+                right: 20.w,
+                bottom: MediaQuery.of(ctx).viewInsets.bottom + 24.h,
+              ),
+              child: Column(
+                mainAxisSize: MainAxisSize.min,
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Text(
+                    'Promote / Transfer (${_selectedStudentIds.length} students)',
+                    style: GoogleFonts.inter(fontSize: 16.sp, fontWeight: FontWeight.w900),
+                  ),
+                  SizedBox(height: 12.h),
+                  if (_branches.length > 1) ...[
+                    DropdownButtonFormField<String>(
+                      initialValue: _branches.any((b) => b['id'].toString() == targetBranchId) ? targetBranchId : null,
+                      decoration: const InputDecoration(labelText: 'Target Campus', border: OutlineInputBorder()),
+                      items: _branches
+                          .map((b) => DropdownMenuItem(value: b['id'].toString(), child: Text('${b['name']} (${b['code']})')))
+                          .toList(),
+                      onChanged: (val) {
+                        if (val == null) return;
+                        setModalState(() {
+                          targetBranchId = val;
+                          targetClassId = null;
+                          targetSectionId = null;
+                        });
+                      },
+                    ),
+                    SizedBox(height: 10.h),
+                  ],
+                  DropdownButtonFormField<String>(
+                    initialValue: branchClasses.any((c) => c['id'].toString() == targetClassId) ? targetClassId : null,
+                    decoration: const InputDecoration(labelText: 'Target Class', border: OutlineInputBorder()),
+                    items: branchClasses
+                        .map((c) => DropdownMenuItem(value: c['id'].toString(), child: Text(c['name'].toString())))
+                        .toList(),
+                    onChanged: (val) => setModalState(() {
+                      targetClassId = val;
+                      targetSectionId = null;
+                    }),
+                  ),
+                  SizedBox(height: 10.h),
+                  DropdownButtonFormField<String>(
+                    initialValue: classSections.any((s) => s['id'].toString() == targetSectionId) ? targetSectionId : null,
+                    decoration: const InputDecoration(labelText: 'Target Section', border: OutlineInputBorder()),
+                    items: classSections
+                        .map((s) => DropdownMenuItem(
+                              value: s['id'].toString(),
+                              child: Text('${s['name']} (${s['available'] ?? 0} seats left)'),
+                            ))
+                        .toList(),
+                    onChanged: (val) => setModalState(() => targetSectionId = val),
+                  ),
+                  SizedBox(height: 10.h),
+                  TextField(
+                    controller: yearCtrl,
+                    decoration: const InputDecoration(labelText: 'Academic Year', border: OutlineInputBorder()),
+                  ),
+                  SizedBox(height: 16.h),
+                  SizedBox(
+                    width: double.infinity,
+                    child: ElevatedButton(
+                      onPressed: submitting || targetClassId == null || targetSectionId == null
+                          ? null
+                          : () async {
+                              setModalState(() => submitting = true);
+                              try {
+                                final updated = await widget.state.adminService.bulkPromoteStudents(
+                                  studentIds: _selectedStudentIds.toList(),
+                                  targetBranchId: targetBranchId,
+                                  targetClassId: targetClassId,
+                                  targetSectionId: targetSectionId,
+                                  academicYear: yearCtrl.text.trim(),
+                                );
+                                if (!mounted) return;
+                                final map = {for (final s in updated) s.id: s};
+                                setState(() {
+                                  _students = _students.map((s) => map[s.id] ?? s).toList();
+                                  _selectedStudentIds.clear();
+                                });
+                                if (ctx.mounted) Navigator.pop(ctx);
+                                _loadStudents();
+                                ScaffoldMessenger.of(this.context).showSnackBar(
+                                  SnackBar(
+                                    content: Text('${updated.length} student(s) promoted/transferred!'),
+                                    backgroundColor: const Color(0xFF16A34A),
+                                  ),
+                                );
+                              } catch (e) {
+                                setModalState(() => submitting = false);
+                                if (!mounted) return;
+                                ScaffoldMessenger.of(this.context).showSnackBar(
+                                  SnackBar(
+                                    content: Text(e.toString().replaceFirst(RegExp(r'^ApiException\(\d+\):\s*'), '')),
+                                    backgroundColor: Colors.red,
+                                  ),
+                                );
+                              }
+                            },
+                      style: ElevatedButton.styleFrom(
+                        backgroundColor: const Color(0xFF1D4ED8),
+                        foregroundColor: Colors.white,
+                        padding: EdgeInsets.symmetric(vertical: 13.h),
+                      ),
+                      child: Text(submitting ? 'Applying...' : 'Apply Promotion'),
+                    ),
+                  ),
+                ],
+              ),
+            );
+          },
+        );
+      },
+    );
+  }
+
+  Future<void> _confirmDeleteStudent(AdminStudentItem student) async {
+    final confirmed = await showDialog<bool>(
+      context: context,
+      builder: (ctx) => AlertDialog(
+        title: const Text('Delete Student?'),
+        content: Text('Are you sure you want to remove ${student.name} (${student.admissionNo})? This cannot be undone.'),
+        actions: [
+          TextButton(onPressed: () => Navigator.pop(ctx, false), child: const Text('Cancel')),
+          ElevatedButton(
+            onPressed: () => Navigator.pop(ctx, true),
+            style: ElevatedButton.styleFrom(backgroundColor: Colors.red, foregroundColor: Colors.white),
+            child: const Text('Delete'),
+          ),
+        ],
+      ),
+    );
+    if (confirmed != true) return;
+    try {
+      if (widget.state.hasApiSession) {
+        await widget.state.adminService.deleteStudent(student.id);
+      }
+      if (!mounted) return;
+      setState(() {
+        _students.removeWhere((s) => s.id == student.id);
+        _selectedStudentIds.remove(student.id);
+        if (_selectedStudent?.id == student.id) _selectedStudent = null;
+      });
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(content: Text('${student.name} removed.'), backgroundColor: const Color(0xFF16A34A)),
+      );
+    } catch (e) {
+      if (!mounted) return;
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(
+          content: Text(e.toString().replaceFirst(RegExp(r'^ApiException\(\d+\):\s*'), '')),
+          backgroundColor: Colors.red,
+        ),
+      );
+    }
+  }
+
+  Widget _buildSafeStudentAvatar(AdminStudentItem student, double radius) {
+    final raw = student.rawPhoto.isNotEmpty ? student.rawPhoto : student.avatar;
+    if (raw.startsWith('data:image/')) {
+      final comma = raw.indexOf(',');
+      if (comma > 0) {
+        try {
+          final bytes = base64Decode(raw.substring(comma + 1));
+          return CircleAvatar(radius: radius, backgroundImage: MemoryImage(bytes));
+        } catch (_) {}
+      }
+    }
+    if (raw.startsWith('http')) {
+      return CircleAvatar(
+        radius: radius,
+        backgroundImage: NetworkImage(raw),
+        onBackgroundImageError: (e, s) {},
+        child: Text(
+          student.name.isNotEmpty ? student.name[0].toUpperCase() : 'S',
+          style: GoogleFonts.inter(fontWeight: FontWeight.w800, color: const Color(0xFF1D4ED8)),
+        ),
+      );
+    }
+    return CircleAvatar(
+      radius: radius,
+      backgroundColor: const Color(0xFFE0F2FE),
+      child: Text(
+        student.name.isNotEmpty ? student.name[0].toUpperCase() : 'S',
+        style: GoogleFonts.inter(fontWeight: FontWeight.w800, color: const Color(0xFF1D4ED8)),
+      ),
     );
   }
 
@@ -1487,12 +2380,7 @@ class _AdminStudentsScreenState extends State<AdminStudentsScreen>
                     width: 1.2,
                   ),
                 ),
-                child: CircleAvatar(
-                  radius: 20.r,
-                  backgroundImage: NetworkImage(student.avatar),
-                  onBackgroundImageError: (error, stackTrace) {},
-                  child: const Icon(Icons.person, color: Colors.blue),
-                ),
+                child: _buildSafeStudentAvatar(student, 20.r),
               ),
               SizedBox(width: 10.w),
 
@@ -1552,7 +2440,7 @@ class _AdminStudentsScreenState extends State<AdminStudentsScreen>
                 ),
               ),
 
-              // Status Pill + Chevron
+              // Status Pill + Actions Menu
               Row(
                 mainAxisSize: MainAxisSize.min,
                 children: [
@@ -1562,7 +2450,9 @@ class _AdminStudentsScreenState extends State<AdminStudentsScreen>
                       vertical: 3.h,
                     ),
                     decoration: BoxDecoration(
-                      color: const Color(0xFFDCFCE7),
+                      color: student.status == 'Active'
+                          ? const Color(0xFFDCFCE7)
+                          : const Color(0xFFFEE2E2),
                       borderRadius: BorderRadius.circular(12.r),
                     ),
                     child: Row(
@@ -1571,8 +2461,10 @@ class _AdminStudentsScreenState extends State<AdminStudentsScreen>
                         Container(
                           width: 5.w,
                           height: 5.w,
-                          decoration: const BoxDecoration(
-                            color: Color(0xFF16A34A),
+                          decoration: BoxDecoration(
+                            color: student.status == 'Active'
+                                ? const Color(0xFF16A34A)
+                                : const Color(0xFFDC2626),
                             shape: BoxShape.circle,
                           ),
                         ),
@@ -1582,13 +2474,15 @@ class _AdminStudentsScreenState extends State<AdminStudentsScreen>
                           style: GoogleFonts.inter(
                             fontSize: 10.5.sp,
                             fontWeight: FontWeight.w800,
-                            color: const Color(0xFF16A34A),
+                            color: student.status == 'Active'
+                                ? const Color(0xFF16A34A)
+                                : const Color(0xFFDC2626),
                           ),
                         ),
                       ],
                     ),
                   ),
-                  SizedBox(width: 4.w),
+                  SizedBox(width: 2.w),
                   IconButton(
                     padding: EdgeInsets.zero,
                     constraints: const BoxConstraints(),
@@ -1603,11 +2497,33 @@ class _AdminStudentsScreenState extends State<AdminStudentsScreen>
                       color: const Color(0xFF1D4ED8),
                     ),
                   ),
-                  SizedBox(width: 4.w),
-                  Icon(
-                    Icons.arrow_forward_ios_rounded,
-                    size: 13.sp,
-                    color: const Color(0xFF94A3B8),
+                  PopupMenuButton<String>(
+                    padding: EdgeInsets.zero,
+                    iconSize: 18.sp,
+                    onSelected: (action) async {
+                      if (action == 'edit') {
+                        _showAddStudentModal(editing: student);
+                      } else if (action == 'toggle_status') {
+                        final nextStatus = student.status == 'Deactivated' ? 'Active' : 'Deactivated';
+                        _selectedStudentIds
+                          ..clear()
+                          ..add(student.id);
+                        await _applyBulkStatus(nextStatus);
+                      } else if (action == 'delete') {
+                        await _confirmDeleteStudent(student);
+                      }
+                    },
+                    itemBuilder: (ctx) => [
+                      const PopupMenuItem(value: 'edit', child: Text('Edit Student')),
+                      PopupMenuItem(
+                        value: 'toggle_status',
+                        child: Text(student.status == 'Deactivated' ? 'Activate Login' : 'Deactivate Login'),
+                      ),
+                      const PopupMenuItem(
+                        value: 'delete',
+                        child: Text('Delete Student', style: TextStyle(color: Colors.red)),
+                      ),
+                    ],
                   ),
                 ],
               ),
@@ -1641,7 +2557,7 @@ class _AdminStudentsScreenState extends State<AdminStudentsScreen>
           mainAxisAlignment: MainAxisAlignment.spaceBetween,
           children: [
             Text(
-              count > 100 ? '1,248 Students' : '$count Students',
+              '$count Students',
               style: GoogleFonts.inter(
                 fontSize: 14.5.sp,
                 fontWeight: FontWeight.w900,
@@ -1772,12 +2688,7 @@ class _AdminStudentsScreenState extends State<AdminStudentsScreen>
             child: InkWell(
               onTap: () {
                 HapticFeedback.lightImpact();
-                ScaffoldMessenger.of(context).showSnackBar(
-                  SnackBar(
-                    content: Text('Edit profile for ${student.name}'),
-                    behavior: SnackBarBehavior.floating,
-                  ),
-                );
+                _showAddStudentModal(editing: student);
               },
               borderRadius: BorderRadius.circular(12.r),
               child: Padding(
@@ -1816,12 +2727,7 @@ class _AdminStudentsScreenState extends State<AdminStudentsScreen>
               ),
             ],
           ),
-          child: CircleAvatar(
-            radius: 46.r,
-            backgroundImage: NetworkImage(student.avatar),
-            onBackgroundImageError: (error, stackTrace) {},
-            child: const Icon(Icons.person, color: Colors.blue, size: 40),
-          ),
+          child: _buildSafeStudentAvatar(student, 46.r),
         ),
         SizedBox(height: 12.h),
 
@@ -2367,16 +3273,6 @@ class _AdminStudentsScreenState extends State<AdminStudentsScreen>
         ],
       ),
     );
-  }
-
-  String _formatNumber(int number) {
-    if (number >= 1000) {
-      final str = number.toString();
-      final lastThree = str.substring(str.length - 3);
-      final remaining = str.substring(0, str.length - 3);
-      return '$remaining,$lastThree';
-    }
-    return number.toString();
   }
 }
 

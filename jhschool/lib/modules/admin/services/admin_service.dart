@@ -233,26 +233,44 @@ class AdminService {
     return _client.get('/students/${Uri.encodeComponent(studentId)}/details');
   }
 
+  Future<Map<String, dynamic>> fetchStudentAcademicOptions({
+    String branchId = 'all',
+  }) async {
+    return _client.get(
+      '/students/academic-options',
+      query: {'branch': branchId},
+    );
+  }
+
   Future<AdminStudentItem> createStudent(
     AdminStudentItem student, {
     required String branchId,
   }) async {
-    final safeBranch = branchId == 'all' ? '1' : branchId;
+    final safeBranch = branchId == 'all' ? (student.branchId.isNotEmpty && student.branchId != 'all' ? student.branchId : '1') : branchId;
     final payload = {
       'id': student.id,
       'name': student.name,
       'admissionNo': student.admissionNo,
+      'rollNo': student.rollNo.isNotEmpty ? student.rollNo : student.admissionNo,
       'branchId': safeBranch,
+      if (student.branchCode.isNotEmpty) 'branchCode': student.branchCode,
+      if (student.classId != null && student.classId!.isNotEmpty) 'classId': student.classId,
       'class': student.className,
       'className': student.className,
+      if (student.sectionId != null && student.sectionId!.isNotEmpty) 'sectionId': student.sectionId,
       'section': student.section,
       'gender': student.gender,
       'dob': student.dob,
+      'academicYear': student.academicYear,
       'parentName': student.parentName,
       'contact': student.phone,
       'email': student.email,
       'address': student.address,
+      'presentAddress': student.address,
+      'feeStatus': student.feesStatus,
       'status': student.status,
+      'accountStatus': student.accountStatus,
+      if (student.rawPhoto.isNotEmpty) 'studentPhoto': student.rawPhoto,
     };
     final data = await _client.post('/students', body: payload);
     final created = data['student'];
@@ -260,6 +278,86 @@ class AdminService {
       return _studentFromJson(created);
     }
     return student;
+  }
+
+  Future<AdminStudentItem> updateStudent(
+    AdminStudentItem student, {
+    String? branchId,
+  }) async {
+    final resolvedBranch = (branchId != null && branchId.isNotEmpty && branchId != 'all')
+        ? branchId
+        : (student.branchId.isNotEmpty && student.branchId != 'all' ? student.branchId : '1');
+    final payload = {
+      'id': student.id,
+      'name': student.name,
+      'admissionNo': student.admissionNo,
+      'rollNo': student.rollNo.isNotEmpty ? student.rollNo : student.admissionNo,
+      'branchId': resolvedBranch,
+      if (student.branchCode.isNotEmpty) 'branchCode': student.branchCode,
+      if (student.classId != null && student.classId!.isNotEmpty) 'classId': student.classId,
+      'class': student.className,
+      'className': student.className,
+      if (student.sectionId != null && student.sectionId!.isNotEmpty) 'sectionId': student.sectionId,
+      'section': student.section,
+      'gender': student.gender,
+      'dob': student.dob,
+      'academicYear': student.academicYear,
+      'parentName': student.parentName,
+      'contact': student.phone,
+      'email': student.email,
+      'address': student.address,
+      'presentAddress': student.address,
+      'feeStatus': student.feesStatus,
+      'status': student.status,
+      'accountStatus': student.accountStatus,
+      if (student.rawPhoto.isNotEmpty) 'studentPhoto': student.rawPhoto,
+    };
+    final data = await _client.put('/students/${Uri.encodeComponent(student.id)}', body: payload);
+    final updated = data['student'];
+    if (updated is Map<String, dynamic>) {
+      return _studentFromJson(updated);
+    }
+    return student;
+  }
+
+  Future<List<AdminStudentItem>> bulkUpdateStudentStatus(
+    List<String> studentIds, {
+    required String status,
+  }) async {
+    final data = await _client.post(
+      '/students/bulk-status',
+      body: {
+        'studentIds': studentIds,
+        'status': status,
+      },
+    );
+    final raw = (data['students'] as List?) ?? const [];
+    return raw.whereType<Map<String, dynamic>>().map(_studentFromJson).toList();
+  }
+
+  Future<List<AdminStudentItem>> bulkPromoteStudents({
+    required List<String> studentIds,
+    required String targetBranchId,
+    String? targetClassId,
+    String? targetClass,
+    String? targetSectionId,
+    String? targetSection,
+    String academicYear = '2026-2027',
+  }) async {
+    final data = await _client.post(
+      '/students/bulk-promote',
+      body: {
+        'studentIds': studentIds,
+        'targetBranchId': targetBranchId,
+        if (targetClassId != null && targetClassId.isNotEmpty) 'targetClassId': targetClassId,
+        if (targetClass != null && targetClass.isNotEmpty) 'targetClass': targetClass,
+        if (targetSectionId != null && targetSectionId.isNotEmpty) 'targetSectionId': targetSectionId,
+        if (targetSection != null && targetSection.isNotEmpty) 'targetSection': targetSection,
+        'academicYear': academicYear,
+      },
+    );
+    final raw = (data['students'] as List?) ?? const [];
+    return raw.whereType<Map<String, dynamic>>().map(_studentFromJson).toList();
   }
 
   Future<void> deleteStudent(String id) async {
@@ -401,23 +499,32 @@ class AdminService {
     final avatar = photo.startsWith('http')
         ? photo
         : 'https://ui-avatars.com/api/?name=${Uri.encodeComponent((json['name'] ?? 'S').toString())}&background=1D4ED8&color=fff';
+    final status = (json['status'] ?? 'Active').toString();
     return AdminStudentItem(
       id: (json['id'] ?? '').toString(),
       name: (json['name'] ?? 'Student').toString(),
       admissionNo: (json['admissionNo'] ?? json['id'] ?? '').toString(),
+      rollNo: (json['rollNo'] ?? json['roll'] ?? '').toString(),
       className: (json['class'] ?? json['className'] ?? 'Class').toString(),
       section: (json['section'] ?? 'A').toString(),
+      classId: json['classId']?.toString(),
+      sectionId: json['sectionId']?.toString(),
+      branchId: (json['branchId'] ?? '1').toString(),
+      branchCode: (json['branchCode'] ?? json['branchName'] ?? '').toString(),
+      academicYear: (json['academicYear'] ?? '2026-2027').toString(),
       gender: (json['gender'] ?? 'Male').toString(),
       dob: (json['dob'] ?? json['dateOfBirth'] ?? '-').toString(),
       age: (json['age'] as num?)?.toInt() ?? 10,
       parentName: (json['parentName'] ?? json['fatherName'] ?? 'Parent / Guardian').toString(),
       phone: (json['contact'] ?? json['mobile'] ?? json['phone'] ?? '-').toString(),
       email: (json['email'] ?? '-').toString(),
-      address: (json['address'] ?? json['permanentAddress'] ?? '-').toString(),
-      status: (json['status'] ?? 'Active').toString(),
+      address: (json['address'] ?? json['presentAddress'] ?? json['permanentAddress'] ?? '-').toString(),
+      status: status,
+      accountStatus: (json['accountStatus'] ?? (status == 'Deactivated' ? 'Deactivated' : 'Active')).toString(),
       avatar: avatar,
+      rawPhoto: photo,
       attendanceRate: (json['attendanceRate'] as num?)?.toDouble() ?? 95.0,
-      feesStatus: (json['feesStatus'] ?? 'Paid').toString(),
+      feesStatus: (json['feeStatus'] ?? json['feesStatus'] ?? 'Paid').toString(),
     );
   }
 
