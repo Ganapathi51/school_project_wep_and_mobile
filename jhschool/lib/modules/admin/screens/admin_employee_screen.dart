@@ -19,6 +19,9 @@ class _AdminEmployeeScreenState extends State<AdminEmployeeScreen> {
   bool _apiLoaded = false;
   bool _dutiesEnabled = true;
   bool _canToggleDuties = false;
+  int _dutySubTab = 0; // 0: Tasks, 1: Term Roster, 2: Daily Checklist, 3: Caretakers
+  bool _workbookBusy = false;
+  Map<String, dynamic> _workbook = const {};
   List<Map<String, dynamic>> _duties = [
     {
       'id': 'DUTY-SAMPLE-1',
@@ -128,8 +131,65 @@ class _AdminEmployeeScreenState extends State<AdminEmployeeScreen> {
         _dutyEmployees = ((data['employees'] as List?) ?? const [])
             .whereType<Map<String, dynamic>>()
             .toList();
+        _workbook = (data['workbook'] as Map<String, dynamic>?) ?? const {};
       });
     } catch (_) {}
+  }
+
+  Future<void> _loadTerm2Template() async {
+    setState(() => _workbookBusy = true);
+    try {
+      final branchId = widget.state.activeBranchId == 'all'
+          ? ((_workbook['branchId'] ?? '1').toString())
+          : widget.state.activeBranchId;
+      final res = await widget.state.adminService.loadStaffDutyTemplate(branchId: branchId);
+      if (!mounted) return;
+      setState(() {
+        _workbook = (res['workbook'] as Map<String, dynamic>?) ?? _workbook;
+        _workbookBusy = false;
+      });
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(content: Text('Term 2 Staff Duty & Caretaker Template loaded!'), backgroundColor: Color(0xFF16A34A)),
+      );
+    } catch (e) {
+      if (!mounted) return;
+      setState(() => _workbookBusy = false);
+      ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text('Failed to load template: $e')));
+    }
+  }
+
+  Future<void> _updateDailyChecklist({
+    required String section,
+    String itemKey = '',
+    String status = 'Done',
+    bool? signed,
+  }) async {
+    setState(() => _workbookBusy = true);
+    try {
+      final branchId = widget.state.activeBranchId == 'all'
+          ? ((_workbook['branchId'] ?? '1').toString())
+          : widget.state.activeBranchId;
+      final payload = <String, dynamic>{
+        'branchId': branchId,
+        'section': section,
+        'status': status,
+      };
+      if (itemKey.isNotEmpty) payload['itemKey'] = itemKey;
+      if (signed != null) payload['signed'] = signed;
+      final res = await widget.state.adminService.updateStaffDutyDailyLog(payload);
+      if (!mounted) return;
+      setState(() {
+        _workbook = {
+          ..._workbook,
+          'dailyLog': res['dailyLog'],
+        };
+        _workbookBusy = false;
+      });
+    } catch (e) {
+      if (!mounted) return;
+      setState(() => _workbookBusy = false);
+      ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text('Checklist update failed: $e')));
+    }
   }
 
   Future<void> _toggleDutiesFeature(bool next) async {
@@ -798,94 +858,466 @@ class _AdminEmployeeScreenState extends State<AdminEmployeeScreen> {
               ],
             ),
           )
-        else if (_duties.isEmpty)
-          Container(
-            width: double.infinity,
-            padding: EdgeInsets.all(22.w),
-            decoration: BoxDecoration(
-              color: Colors.white,
-              borderRadius: BorderRadius.circular(18.r),
-              border: Border.all(color: const Color(0xFFE2E8F0)),
+        else ...[
+          SingleChildScrollView(
+            scrollDirection: Axis.horizontal,
+            child: Row(
+              children: [
+                _dutySubTabChip(0, 'Tasks (${_duties.length})'),
+                SizedBox(width: 8.w),
+                _dutySubTabChip(1, 'Term Roster'),
+                SizedBox(width: 8.w),
+                _dutySubTabChip(2, 'Daily Checklist'),
+                SizedBox(width: 8.w),
+                _dutySubTabChip(3, 'Caretakers & Rules'),
+              ],
             ),
-            child: Center(
-              child: Text(
-                'No staff duties assigned yet. Tap "Assign Duty" below.',
-                style: GoogleFonts.inter(fontSize: 12.5.sp, color: const Color(0xFF64748B)),
-              ),
-            ),
-          )
-        else
-          ..._duties.map((duty) {
-            final status = (duty['status'] ?? 'Pending').toString();
-            final priority = (duty['priority'] ?? 'Medium').toString();
-            final isDone = status == 'Completed';
-            return Container(
-              margin: EdgeInsets.only(bottom: 12.h),
-              padding: EdgeInsets.all(14.w),
-              decoration: BoxDecoration(
-                color: Colors.white,
-                borderRadius: BorderRadius.circular(18.r),
-                border: Border.all(color: const Color(0xFFE2E8F0)),
-              ),
-              child: Column(
-                crossAxisAlignment: CrossAxisAlignment.start,
-                children: [
-                  Row(
+          ),
+          SizedBox(height: 12.h),
+          if (_dutySubTab == 0)
+            if (_duties.isEmpty)
+              Container(
+                width: double.infinity,
+                padding: EdgeInsets.all(22.w),
+                decoration: BoxDecoration(
+                  color: Colors.white,
+                  borderRadius: BorderRadius.circular(18.r),
+                  border: Border.all(color: const Color(0xFFE2E8F0)),
+                ),
+                child: Center(
+                  child: Text(
+                    'No staff duties assigned yet. Tap "Assign Duty" below.',
+                    style: GoogleFonts.inter(fontSize: 12.5.sp, color: const Color(0xFF64748B)),
+                  ),
+                ),
+              )
+            else
+              ..._duties.map((duty) {
+                final status = (duty['status'] ?? 'Pending').toString();
+                final priority = (duty['priority'] ?? 'Medium').toString();
+                final isDone = status == 'Completed';
+                return Container(
+                  margin: EdgeInsets.only(bottom: 12.h),
+                  padding: EdgeInsets.all(14.w),
+                  decoration: BoxDecoration(
+                    color: Colors.white,
+                    borderRadius: BorderRadius.circular(18.r),
+                    border: Border.all(color: const Color(0xFFE2E8F0)),
+                  ),
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
                     children: [
-                      Expanded(
-                        child: Text(
-                          (duty['title'] ?? 'Duty').toString(),
-                          style: GoogleFonts.inter(fontSize: 14.sp, fontWeight: FontWeight.w800, color: const Color(0xFF0F172A)),
-                        ),
-                      ),
-                      InkWell(
-                        onTap: () => _cycleDutyStatus(duty),
-                        borderRadius: BorderRadius.circular(8.r),
-                        child: Container(
-                          padding: EdgeInsets.symmetric(horizontal: 8.w, vertical: 3.h),
-                          decoration: BoxDecoration(
-                            color: isDone ? const Color(0xFFDCFCE7) : const Color(0xFFFEF3C7),
-                            borderRadius: BorderRadius.circular(8.r),
-                          ),
-                          child: Text(
-                            status,
-                            style: GoogleFonts.inter(
-                              fontSize: 10.5.sp,
-                              fontWeight: FontWeight.w800,
-                              color: isDone ? const Color(0xFF15803D) : const Color(0xFFB45309),
+                      Row(
+                        children: [
+                          Expanded(
+                            child: Text(
+                              (duty['title'] ?? 'Duty').toString(),
+                              style: GoogleFonts.inter(fontSize: 14.sp, fontWeight: FontWeight.w800, color: const Color(0xFF0F172A)),
                             ),
                           ),
-                        ),
+                          InkWell(
+                            onTap: () => _cycleDutyStatus(duty),
+                            borderRadius: BorderRadius.circular(8.r),
+                            child: Container(
+                              padding: EdgeInsets.symmetric(horizontal: 8.w, vertical: 3.h),
+                              decoration: BoxDecoration(
+                                color: isDone ? const Color(0xFFDCFCE7) : const Color(0xFFFEF3C7),
+                                borderRadius: BorderRadius.circular(8.r),
+                              ),
+                              child: Text(
+                                status,
+                                style: GoogleFonts.inter(
+                                  fontSize: 10.5.sp,
+                                  fontWeight: FontWeight.w800,
+                                  color: isDone ? const Color(0xFF15803D) : const Color(0xFFB45309),
+                                ),
+                              ),
+                            ),
+                          ),
+                          IconButton(
+                            icon: const Icon(Icons.delete_outline_rounded, size: 18, color: Color(0xFFDC2626)),
+                            onPressed: () => _deleteDuty(duty),
+                            padding: EdgeInsets.only(left: 4.w),
+                            constraints: const BoxConstraints(),
+                          ),
+                        ],
                       ),
-                      IconButton(
-                        icon: const Icon(Icons.delete_outline_rounded, size: 18, color: Color(0xFFDC2626)),
-                        onPressed: () => _deleteDuty(duty),
-                        padding: EdgeInsets.only(left: 4.w),
-                        constraints: const BoxConstraints(),
+                      SizedBox(height: 4.h),
+                      Text(
+                        'Staff: ${duty['employeeName'] ?? '-'} • ${duty['dutyType'] ?? 'Duty'} • Priority: $priority',
+                        style: GoogleFonts.inter(fontSize: 11.5.sp, fontWeight: FontWeight.w600, color: const Color(0xFF1D4ED8)),
+                      ),
+                      if ((duty['description'] ?? '').toString().isNotEmpty) ...[
+                        SizedBox(height: 4.h),
+                        Text(
+                          duty['description'].toString(),
+                          style: GoogleFonts.inter(fontSize: 11.5.sp, color: const Color(0xFF475569)),
+                        ),
+                      ],
+                      SizedBox(height: 6.h),
+                      Text(
+                        'Due: ${duty['dueDate'] ?? '-'}${(duty['timeSlot'] ?? '').toString().isNotEmpty ? ' (${duty['timeSlot']})' : ''}',
+                        style: GoogleFonts.inter(fontSize: 10.5.sp, color: const Color(0xFF64748B)),
                       ),
                     ],
                   ),
-                  SizedBox(height: 4.h),
-                  Text(
-                    'Staff: ${duty['employeeName'] ?? '-'} • ${duty['dutyType'] ?? 'Duty'} • Priority: $priority',
-                    style: GoogleFonts.inter(fontSize: 11.5.sp, fontWeight: FontWeight.w600, color: const Color(0xFF1D4ED8)),
-                  ),
-                  if ((duty['description'] ?? '').toString().isNotEmpty) ...[
-                    SizedBox(height: 4.h),
+                );
+              })
+          else if (_dutySubTab == 1)
+            _buildRosterWorkbookView()
+          else if (_dutySubTab == 2)
+            _buildChecklistWorkbookView()
+          else
+            _buildCaretakersWorkbookView(),
+        ],
+      ],
+    );
+  }
+
+  Widget _dutySubTabChip(int index, String label) {
+    final active = _dutySubTab == index;
+    return GestureDetector(
+      onTap: () => setState(() => _dutySubTab = index),
+      child: Container(
+        padding: EdgeInsets.symmetric(horizontal: 12.w, vertical: 7.h),
+        decoration: BoxDecoration(
+          color: active ? const Color(0xFF1D4ED8) : Colors.white,
+          borderRadius: BorderRadius.circular(18.r),
+          border: Border.all(color: active ? const Color(0xFF1D4ED8) : const Color(0xFFCBD5E1)),
+        ),
+        child: Text(
+          label,
+          style: GoogleFonts.inter(
+            fontSize: 11.5.sp,
+            fontWeight: FontWeight.w700,
+            color: active ? Colors.white : const Color(0xFF334155),
+          ),
+        ),
+      ),
+    );
+  }
+
+  Widget _buildLoadTemplatePrompt() {
+    return Container(
+      width: double.infinity,
+      padding: EdgeInsets.all(20.w),
+      decoration: BoxDecoration(
+        color: Colors.white,
+        borderRadius: BorderRadius.circular(18.r),
+        border: Border.all(color: const Color(0xFFE2E8F0)),
+      ),
+      child: Column(
+        children: [
+          Icon(Icons.auto_awesome_rounded, size: 32.sp, color: const Color(0xFF059669)),
+          SizedBox(height: 8.h),
+          Text(
+            'Term 2 Duty Sheet Not Loaded Yet',
+            style: GoogleFonts.inter(fontSize: 14.sp, fontWeight: FontWeight.w800),
+          ),
+          SizedBox(height: 4.h),
+          Text(
+            'Load Gate, Step, Van, Board, Remote, Kit, Checklist & Caretaker Duty template for this campus.',
+            textAlign: TextAlign.center,
+            style: GoogleFonts.inter(fontSize: 11.5.sp, color: const Color(0xFF64748B)),
+          ),
+          if (widget.state.hasApiSession) ...[
+            SizedBox(height: 12.h),
+            ElevatedButton.icon(
+              onPressed: _workbookBusy ? null : _loadTerm2Template,
+              icon: const Icon(Icons.download_done_rounded, size: 18),
+              label: Text(_workbookBusy ? 'Loading...' : 'Load Term 2 Duty Template'),
+              style: ElevatedButton.styleFrom(
+                backgroundColor: const Color(0xFF059669),
+                foregroundColor: Colors.white,
+              ),
+            ),
+          ],
+        ],
+      ),
+    );
+  }
+
+  Widget _buildRosterWorkbookView() {
+    final slots = ((_workbook['rosterSlots'] as List?) ?? const []).whereType<Map<String, dynamic>>().toList();
+    if (slots.isEmpty) return _buildLoadTemplatePrompt();
+    return Column(
+      children: [
+        if (widget.state.hasApiSession)
+          Align(
+            alignment: Alignment.centerRight,
+            child: TextButton.icon(
+              onPressed: _workbookBusy ? null : _loadTerm2Template,
+              icon: const Icon(Icons.refresh_rounded, size: 16),
+              label: const Text('Reload Term 2 Template'),
+            ),
+          ),
+        ...slots.map((slot) {
+          final alt = (slot['alternateNames'] ?? '').toString();
+          return Container(
+            margin: EdgeInsets.only(bottom: 10.h),
+            padding: EdgeInsets.all(13.w),
+            decoration: BoxDecoration(
+              color: Colors.white,
+              borderRadius: BorderRadius.circular(16.r),
+              border: Border.all(color: const Color(0xFFE2E8F0)),
+            ),
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Row(
+                  children: [
+                    Container(
+                      padding: EdgeInsets.symmetric(horizontal: 8.w, vertical: 2.h),
+                      decoration: BoxDecoration(color: const Color(0xFFECFDF5), borderRadius: BorderRadius.circular(8.r)),
+                      child: Text(
+                        (slot['category'] ?? 'Duty').toString(),
+                        style: GoogleFonts.inter(fontSize: 10.sp, fontWeight: FontWeight.w800, color: const Color(0xFF065F46)),
+                      ),
+                    ),
+                    const Spacer(),
                     Text(
-                      duty['description'].toString(),
-                      style: GoogleFonts.inter(fontSize: 11.5.sp, color: const Color(0xFF475569)),
+                      (slot['days'] ?? 'Daily').toString(),
+                      style: GoogleFonts.inter(fontSize: 10.5.sp, fontWeight: FontWeight.w700, color: const Color(0xFF1D4ED8)),
                     ),
                   ],
-                  SizedBox(height: 6.h),
+                ),
+                SizedBox(height: 6.h),
+                Text(
+                  (slot['area'] ?? '').toString(),
+                  style: GoogleFonts.inter(fontSize: 13.5.sp, fontWeight: FontWeight.w800, color: const Color(0xFF0F172A)),
+                ),
+                SizedBox(height: 3.h),
+                Text(
+                  'Incharge: ${slot['inchargeNames'] ?? '-'}${alt.isNotEmpty ? ' • Alt: $alt' : ''}',
+                  style: GoogleFonts.inter(fontSize: 11.5.sp, fontWeight: FontWeight.w600, color: const Color(0xFF334155)),
+                ),
+                if ((slot['zone'] ?? '').toString().isNotEmpty || (slot['timeSlot'] ?? '').toString().isNotEmpty)
                   Text(
-                    'Due: ${duty['dueDate'] ?? '-'}${(duty['timeSlot'] ?? '').toString().isNotEmpty ? ' (${duty['timeSlot']})' : ''}',
+                    [slot['zone'], slot['side'], slot['timeSlot']].where((e) => (e ?? '').toString().isNotEmpty).join(' • '),
                     style: GoogleFonts.inter(fontSize: 10.5.sp, color: const Color(0xFF64748B)),
                   ),
-                ],
+              ],
+            ),
+          );
+        }),
+      ],
+    );
+  }
+
+  Widget _buildChecklistWorkbookView() {
+    final slots = ((_workbook['rosterSlots'] as List?) ?? const [])
+        .whereType<Map<String, dynamic>>()
+        .where((s) => s['includeInChecklist'] == true)
+        .toList();
+    if (slots.isEmpty) return _buildLoadTemplatePrompt();
+    final dailyLog = (_workbook['dailyLog'] as Map<String, dynamic>?) ?? const {};
+    final checks = (dailyLog['rosterChecks'] as Map<String, dynamic>?) ?? const {};
+    final signOff = (dailyLog['principalSignOff'] as Map<String, dynamic>?) ?? const {};
+    final isSigned = signOff['signed'] == true;
+
+    return Column(
+      children: [
+        ...slots.map((slot) {
+          final id = (slot['id'] ?? '').toString();
+          final entry = (checks[id] as Map<String, dynamic>?) ?? const {};
+          final status = (entry['status'] ?? 'Pending').toString();
+          final signedBy = (entry['signedBy'] ?? '').toString();
+          return Container(
+            margin: EdgeInsets.only(bottom: 10.h),
+            padding: EdgeInsets.all(13.w),
+            decoration: BoxDecoration(
+              color: Colors.white,
+              borderRadius: BorderRadius.circular(16.r),
+              border: Border.all(color: const Color(0xFFE2E8F0)),
+            ),
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Text(
+                  (slot['checklistGroup'] ?? slot['category'] ?? '').toString(),
+                  style: GoogleFonts.inter(fontSize: 10.sp, fontWeight: FontWeight.w800, color: const Color(0xFF059669)),
+                ),
+                SizedBox(height: 4.h),
+                Text(
+                  (slot['area'] ?? '').toString(),
+                  style: GoogleFonts.inter(fontSize: 13.sp, fontWeight: FontWeight.w800),
+                ),
+                Text(
+                  'Staff: ${slot['inchargeNames'] ?? '-'}',
+                  style: GoogleFonts.inter(fontSize: 11.sp, color: const Color(0xFF475569)),
+                ),
+                if (signedBy.isNotEmpty)
+                  Text(
+                    'Signed: $signedBy (${entry['signedAt'] ?? ''})',
+                    style: GoogleFonts.inter(fontSize: 10.5.sp, fontWeight: FontWeight.w600, color: const Color(0xFF15803D)),
+                  ),
+                SizedBox(height: 8.h),
+                Wrap(
+                  spacing: 6.w,
+                  children: ['Done', 'Not Done', 'Pending'].map((opt) {
+                    final sel = status == opt;
+                    return ChoiceChip(
+                      label: Text(opt),
+                      selected: sel,
+                      selectedColor: opt == 'Done'
+                          ? const Color(0xFF15803D)
+                          : (opt == 'Not Done' ? const Color(0xFFDC2626) : const Color(0xFF334155)),
+                      labelStyle: GoogleFonts.inter(
+                        fontSize: 11.sp,
+                        fontWeight: FontWeight.w700,
+                        color: sel ? Colors.white : const Color(0xFF334155),
+                      ),
+                      onSelected: _workbookBusy
+                          ? null
+                          : (_) => _updateDailyChecklist(section: 'roster', itemKey: id, status: opt),
+                    );
+                  }).toList(),
+                ),
+              ],
+            ),
+          );
+        }),
+        Container(
+          width: double.infinity,
+          padding: EdgeInsets.all(14.w),
+          decoration: BoxDecoration(
+            color: const Color(0xFFECFDF5),
+            borderRadius: BorderRadius.circular(16.r),
+            border: Border.all(color: const Color(0xFFA7F3D0)),
+          ),
+          child: Row(
+            children: [
+              Expanded(
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Text('Principal Daily Sign-Off', style: GoogleFonts.inter(fontSize: 13.sp, fontWeight: FontWeight.w800)),
+                    Text(
+                      isSigned ? 'Signed by ${signOff['signedBy']} (${signOff['signedAt']})' : 'Tap to verify and sign today\'s sheet',
+                      style: GoogleFonts.inter(fontSize: 11.sp, color: const Color(0xFF065F46)),
+                    ),
+                  ],
+                ),
               ),
-            );
-          }),
+              ElevatedButton(
+                onPressed: _workbookBusy ? null : () => _updateDailyChecklist(section: 'principalSignOff', signed: !isSigned),
+                style: ElevatedButton.styleFrom(
+                  backgroundColor: isSigned ? const Color(0xFFB45309) : const Color(0xFF065F46),
+                  foregroundColor: Colors.white,
+                ),
+                child: Text(isSigned ? 'Revoke' : 'Sign Off'),
+              ),
+            ],
+          ),
+        ),
+      ],
+    );
+  }
+
+  Widget _buildCaretakersWorkbookView() {
+    final areas = ((_workbook['caretakerAreas'] as List?) ?? const []).whereType<Map<String, dynamic>>().toList();
+    final rounds = ((_workbook['washroomRounds'] as List?) ?? const []).whereType<Map<String, dynamic>>().toList();
+    final rules = ((_workbook['caretakerRules'] as List?) ?? const []).map((e) => e.toString()).toList();
+    if (areas.isEmpty && rounds.isEmpty) return _buildLoadTemplatePrompt();
+    final dailyLog = (_workbook['dailyLog'] as Map<String, dynamic>?) ?? const {};
+    final areaChecks = (dailyLog['caretakerAreaChecks'] as Map<String, dynamic>?) ?? const {};
+
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        ...areas.map((area) {
+          final id = (area['id'] ?? '').toString();
+          final st = ((areaChecks[id] as Map<String, dynamic>?)?['status'] ?? 'Pending').toString();
+          return Container(
+            margin: EdgeInsets.only(bottom: 8.h),
+            padding: EdgeInsets.symmetric(horizontal: 12.w, vertical: 10.h),
+            decoration: BoxDecoration(
+              color: Colors.white,
+              borderRadius: BorderRadius.circular(14.r),
+              border: Border.all(color: const Color(0xFFE2E8F0)),
+            ),
+            child: Row(
+              children: [
+                Expanded(
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      Text('${area['caretaker']} • ${area['taskLabel']}', style: GoogleFonts.inter(fontSize: 12.5.sp, fontWeight: FontWeight.w800)),
+                      if ((area['floor'] ?? '').toString().isNotEmpty)
+                        Text(area['floor'].toString(), style: GoogleFonts.inter(fontSize: 10.5.sp, color: const Color(0xFF64748B))),
+                    ],
+                  ),
+                ),
+                InkWell(
+                  onTap: _workbookBusy
+                      ? null
+                      : () => _updateDailyChecklist(
+                            section: 'caretakerArea',
+                            itemKey: id,
+                            status: st == 'Done' ? 'Not Done' : (st == 'Not Done' ? 'Pending' : 'Done'),
+                          ),
+                  child: Container(
+                    padding: EdgeInsets.symmetric(horizontal: 9.w, vertical: 4.h),
+                    decoration: BoxDecoration(
+                      color: st == 'Done' ? const Color(0xFFDCFCE7) : (st == 'Not Done' ? const Color(0xFFFEE2E2) : const Color(0xFFF1F5F9)),
+                      borderRadius: BorderRadius.circular(8.r),
+                    ),
+                    child: Text(
+                      st,
+                      style: GoogleFonts.inter(
+                        fontSize: 11.sp,
+                        fontWeight: FontWeight.w800,
+                        color: st == 'Done' ? const Color(0xFF15803D) : (st == 'Not Done' ? const Color(0xFFDC2626) : const Color(0xFF475569)),
+                      ),
+                    ),
+                  ),
+                ),
+              ],
+            ),
+          );
+        }),
+        if (rounds.isNotEmpty) ...[
+          SizedBox(height: 8.h),
+          Text('Timed Washroom Inspection Rounds', style: GoogleFonts.inter(fontSize: 13.sp, fontWeight: FontWeight.w800)),
+          SizedBox(height: 6.h),
+          ...rounds.map((r) => Container(
+                margin: EdgeInsets.only(bottom: 6.h),
+                padding: EdgeInsets.all(10.w),
+                decoration: BoxDecoration(
+                  color: Colors.white,
+                  borderRadius: BorderRadius.circular(12.r),
+                  border: Border.all(color: const Color(0xFFE2E8F0)),
+                ),
+                child: Text(
+                  '${r['timeSlot']} — G.Floor: ${r['groundFloorStaff']} | S.Floor: ${r['secondFloorStaff']}',
+                  style: GoogleFonts.inter(fontSize: 11.5.sp, fontWeight: FontWeight.w600),
+                ),
+              )),
+        ],
+        if (rules.isNotEmpty) ...[
+          SizedBox(height: 8.h),
+          Text('Caretaker Conduct Rules', style: GoogleFonts.inter(fontSize: 13.sp, fontWeight: FontWeight.w800)),
+          SizedBox(height: 6.h),
+          Container(
+            width: double.infinity,
+            padding: EdgeInsets.all(12.w),
+            decoration: BoxDecoration(
+              color: Colors.white,
+              borderRadius: BorderRadius.circular(14.r),
+              border: Border.all(color: const Color(0xFFE2E8F0)),
+            ),
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                for (int i = 0; i < rules.length; i++)
+                  Padding(
+                    padding: EdgeInsets.only(bottom: 4.h),
+                    child: Text('${i + 1}. ${rules[i]}', style: GoogleFonts.inter(fontSize: 11.sp, color: const Color(0xFF334155))),
+                  ),
+              ],
+            ),
+          ),
+        ],
       ],
     );
   }

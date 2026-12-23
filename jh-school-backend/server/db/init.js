@@ -418,6 +418,18 @@ export async function createTables() {
   `)
 
   await db.query(`
+    CREATE TABLE IF NOT EXISTS staff_duty_sheets (
+      sheet_key VARCHAR(120) NOT NULL PRIMARY KEY,
+      branch_id VARCHAR(32) NOT NULL DEFAULT '1',
+      sheet_type VARCHAR(32) NOT NULL DEFAULT 'roster',
+      sheet_date VARCHAR(24) NOT NULL DEFAULT '',
+      record_data LONGTEXT NOT NULL,
+      updated_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
+      INDEX staff_duty_sheets_branch_idx (branch_id, sheet_type, sheet_date)
+    ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci
+  `)
+
+  await db.query(`
     CREATE TABLE IF NOT EXISTS notification_sound_preferences (
       pref_key VARCHAR(160) NOT NULL PRIMARY KEY,
       user_id VARCHAR(80) NOT NULL DEFAULT '',

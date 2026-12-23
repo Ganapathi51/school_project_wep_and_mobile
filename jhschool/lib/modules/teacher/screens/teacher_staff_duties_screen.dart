@@ -18,6 +18,9 @@ class TeacherStaffDutiesScreen extends StatefulWidget {
 class _TeacherStaffDutiesScreenState extends State<TeacherStaffDutiesScreen> {
   bool _loading = false;
   bool _enabled = true;
+  int _tab = 0; // 0: My Tasks, 1: Campus Roster, 2: Daily Checklist
+  bool _checkBusy = false;
+  Map<String, dynamic> _workbook = const {};
   List<Map<String, dynamic>> _duties = [
     {
       'id': 'DUTY-SAMPLE-1',
@@ -51,9 +54,35 @@ class _TeacherStaffDutiesScreenState extends State<TeacherStaffDutiesScreen> {
         _loading = false;
         _enabled = data['enabled'] != false;
         _duties = list;
+        _workbook = (data['workbook'] as Map<String, dynamic>?) ?? const {};
       });
     } catch (_) {
       if (mounted) setState(() => _loading = false);
+    }
+  }
+
+  Future<void> _updateChecklistStatus(String itemKey, String status) async {
+    setState(() => _checkBusy = true);
+    try {
+      final branchId = (_workbook['branchId'] ?? widget.state.activeBranchId).toString();
+      final res = await widget.state.teacherService.updateWorkbookDailyCheck({
+        'branchId': branchId == 'all' ? '1' : branchId,
+        'section': 'roster',
+        'itemKey': itemKey,
+        'status': status,
+      });
+      if (!mounted) return;
+      setState(() {
+        _workbook = {
+          ..._workbook,
+          'dailyLog': res['dailyLog'],
+        };
+        _checkBusy = false;
+      });
+    } catch (e) {
+      if (!mounted) return;
+      setState(() => _checkBusy = false);
+      ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text('Failed: $e')));
     }
   }
 
@@ -127,23 +156,43 @@ class _TeacherStaffDutiesScreenState extends State<TeacherStaffDutiesScreen> {
                           ],
                         ),
                       )
-                    else if (_duties.isEmpty)
-                      Container(
-                        padding: EdgeInsets.all(24.w),
-                        decoration: BoxDecoration(
-                          color: Colors.white,
-                          borderRadius: BorderRadius.circular(18.r),
-                          border: Border.all(color: const Color(0xFFE2E8F0)),
+                    else ...[
+                      SingleChildScrollView(
+                        scrollDirection: Axis.horizontal,
+                        child: Row(
+                          children: [
+                            _tabChip(0, 'My Tasks (${_duties.length})'),
+                            SizedBox(width: 8.w),
+                            _tabChip(1, 'Campus Roster'),
+                            SizedBox(width: 8.w),
+                            _tabChip(2, 'Daily Checklist'),
+                          ],
                         ),
-                        child: Center(
-                          child: Text(
-                            'No staff duties assigned to you right now.',
-                            style: GoogleFonts.inter(fontSize: 13.sp, color: const Color(0xFF64748B)),
-                          ),
-                        ),
-                      )
-                    else
-                      ..._duties.map(_buildDutyCard),
+                      ),
+                      SizedBox(height: 12.h),
+                      if (_tab == 0)
+                        if (_duties.isEmpty)
+                          Container(
+                            padding: EdgeInsets.all(24.w),
+                            decoration: BoxDecoration(
+                              color: Colors.white,
+                              borderRadius: BorderRadius.circular(18.r),
+                              border: Border.all(color: const Color(0xFFE2E8F0)),
+                            ),
+                            child: Center(
+                              child: Text(
+                                'No staff duties assigned to you right now.',
+                                style: GoogleFonts.inter(fontSize: 13.sp, color: const Color(0xFF64748B)),
+                              ),
+                            ),
+                          )
+                        else
+                          ..._duties.map(_buildDutyCard)
+                      else if (_tab == 1)
+                        ..._buildRosterCards()
+                      else
+                        ..._buildChecklistCards(),
+                    ],
                   ],
                 ),
               ),
@@ -152,6 +201,144 @@ class _TeacherStaffDutiesScreenState extends State<TeacherStaffDutiesScreen> {
         ),
       ),
     );
+  }
+
+  Widget _tabChip(int idx, String label) {
+    final active = _tab == idx;
+    return GestureDetector(
+      onTap: () => setState(() => _tab = idx),
+      child: Container(
+        padding: EdgeInsets.symmetric(horizontal: 12.w, vertical: 7.h),
+        decoration: BoxDecoration(
+          color: active ? const Color(0xFF1D4ED8) : Colors.white,
+          borderRadius: BorderRadius.circular(18.r),
+          border: Border.all(color: active ? const Color(0xFF1D4ED8) : const Color(0xFFCBD5E1)),
+        ),
+        child: Text(
+          label,
+          style: GoogleFonts.inter(
+            fontSize: 11.5.sp,
+            fontWeight: FontWeight.w700,
+            color: active ? Colors.white : const Color(0xFF334155),
+          ),
+        ),
+      ),
+    );
+  }
+
+  List<Widget> _buildRosterCards() {
+    final slots = ((_workbook['rosterSlots'] as List?) ?? const []).whereType<Map<String, dynamic>>().toList();
+    if (slots.isEmpty) {
+      return [
+        Container(
+          padding: EdgeInsets.all(22.w),
+          decoration: BoxDecoration(
+            color: Colors.white,
+            borderRadius: BorderRadius.circular(18.r),
+            border: Border.all(color: const Color(0xFFE2E8F0)),
+          ),
+          child: Center(
+            child: Text(
+              'No campus duty roster published for this branch yet.',
+              style: GoogleFonts.inter(fontSize: 12.5.sp, color: const Color(0xFF64748B)),
+            ),
+          ),
+        ),
+      ];
+    }
+    return slots.map((slot) => Container(
+          margin: EdgeInsets.only(bottom: 10.h),
+          padding: EdgeInsets.all(13.w),
+          decoration: BoxDecoration(
+            color: Colors.white,
+            borderRadius: BorderRadius.circular(16.r),
+            border: Border.all(color: const Color(0xFFE2E8F0)),
+          ),
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Row(
+                children: [
+                  Text(
+                    (slot['category'] ?? 'Duty').toString(),
+                    style: GoogleFonts.inter(fontSize: 10.5.sp, fontWeight: FontWeight.w800, color: const Color(0xFF1D4ED8)),
+                  ),
+                  const Spacer(),
+                  Text(
+                    (slot['days'] ?? 'Daily').toString(),
+                    style: GoogleFonts.inter(fontSize: 10.sp, color: const Color(0xFF64748B)),
+                  ),
+                ],
+              ),
+              SizedBox(height: 4.h),
+              Text((slot['area'] ?? '').toString(), style: GoogleFonts.inter(fontSize: 13.5.sp, fontWeight: FontWeight.w800)),
+              SizedBox(height: 2.h),
+              Text('Incharge: ${slot['inchargeNames'] ?? '-'}', style: GoogleFonts.inter(fontSize: 11.5.sp, color: const Color(0xFF334155))),
+              if ((slot['timeSlot'] ?? '').toString().isNotEmpty)
+                Text('Timing: ${slot['timeSlot']}', style: GoogleFonts.inter(fontSize: 10.5.sp, color: const Color(0xFF64748B))),
+            ],
+          ),
+        )).toList();
+  }
+
+  List<Widget> _buildChecklistCards() {
+    final slots = ((_workbook['rosterSlots'] as List?) ?? const [])
+        .whereType<Map<String, dynamic>>()
+        .where((s) => s['includeInChecklist'] == true)
+        .toList();
+    if (slots.isEmpty) {
+      return [
+        Container(
+          padding: EdgeInsets.all(22.w),
+          decoration: BoxDecoration(
+            color: Colors.white,
+            borderRadius: BorderRadius.circular(18.r),
+            border: Border.all(color: const Color(0xFFE2E8F0)),
+          ),
+          child: Center(
+            child: Text(
+              'No daily checklist items configured yet.',
+              style: GoogleFonts.inter(fontSize: 12.5.sp, color: const Color(0xFF64748B)),
+            ),
+          ),
+        ),
+      ];
+    }
+    final dailyLog = (_workbook['dailyLog'] as Map<String, dynamic>?) ?? const {};
+    final checks = (dailyLog['rosterChecks'] as Map<String, dynamic>?) ?? const {};
+    return slots.map((slot) {
+      final id = (slot['id'] ?? '').toString();
+      final entry = (checks[id] as Map<String, dynamic>?) ?? const {};
+      final status = (entry['status'] ?? 'Pending').toString();
+      return Container(
+        margin: EdgeInsets.only(bottom: 10.h),
+        padding: EdgeInsets.all(13.w),
+        decoration: BoxDecoration(
+          color: Colors.white,
+          borderRadius: BorderRadius.circular(16.r),
+          border: Border.all(color: const Color(0xFFE2E8F0)),
+        ),
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            Text((slot['area'] ?? '').toString(), style: GoogleFonts.inter(fontSize: 13.sp, fontWeight: FontWeight.w800)),
+            Text('Incharge: ${slot['inchargeNames'] ?? '-'}', style: GoogleFonts.inter(fontSize: 11.sp, color: const Color(0xFF475569))),
+            SizedBox(height: 8.h),
+            Wrap(
+              spacing: 6.w,
+              children: ['Done', 'Not Done', 'Pending'].map((opt) {
+                final sel = status == opt;
+                return ChoiceChip(
+                  label: Text(opt),
+                  selected: sel,
+                  onSelected: _checkBusy ? null : (_) => _updateChecklistStatus(id, opt),
+                );
+              }).toList(),
+            ),
+          ],
+        ),
+      );
+    }).toList();
   }
 
   Widget _buildHeader(BuildContext context) {

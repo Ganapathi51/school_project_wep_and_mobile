@@ -361,8 +361,16 @@ class TeacherService {
     );
   }
 
-  Future<Map<String, dynamic>> fetchStaffDutiesBootstrap() async {
-    return _client.get('/staff-duties/bootstrap');
+  Future<Map<String, dynamic>> fetchStaffDutiesBootstrap({String? date}) async {
+    return _client.get('/staff-duties/bootstrap', query: {
+      if (date != null && date.isNotEmpty) 'date': date,
+    });
+  }
+
+  Future<Map<String, dynamic>> updateWorkbookDailyCheck(
+    Map<String, dynamic> payload,
+  ) async {
+    return _client.put('/staff-duties/workbook/daily-log', body: payload);
   }
 
   Future<Map<String, dynamic>> updateMyDutyStatus({

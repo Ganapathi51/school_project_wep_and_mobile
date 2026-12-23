@@ -4,6 +4,7 @@ import { isBranchScoped, ROLES } from '../auth/roles.js'
 import { moduleCatalog } from '../../seed-data/settingsData.js'
 import { checkBranchAccess } from '../middleware/auth.js'
 import { loadAcademicCatalog, parseAdmissionData, validBranchId } from '../utils/helpers.js'
+import { buildTerm2WorkbookTemplate, CARE_TAKER_DEFAULT_RULES } from '../utils/staffDutyTemplates.js'
 import { createNotificationRecord } from './notificationsController.js'
 
 const VALID_PRIORITIES = new Set(['Low', 'Medium', 'High', 'Urgent'])
@@ -68,6 +69,92 @@ async function loadActiveStaffList(req) {
   return list
 }
 
+async function ensureDutySheetsTable() {
+  await db.query(`
+    CREATE TABLE IF NOT EXISTS staff_duty_sheets (
+      sheet_key VARCHAR(120) NOT NULL PRIMARY KEY,
+      branch_id VARCHAR(32) NOT NULL DEFAULT '1',
+      sheet_type VARCHAR(32) NOT NULL DEFAULT 'roster',
+      sheet_date VARCHAR(24) NOT NULL DEFAULT '',
+      record_data LONGTEXT NOT NULL,
+      updated_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
+      INDEX staff_duty_sheets_branch_idx (branch_id, sheet_type, sheet_date)
+    ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci
+  `)
+}
+
+function emptyWorkbookForBranch(branchId) {
+  return {
+    branchId: String(branchId || '1'),
+    term: 'TERM 2',
+    rosterSlots: [],
+    caretakers: [],
+    caretakerAreas: [],
+    washroomRounds: [],
+    kgCare: [],
+    caretakerRules: [...CARE_TAKER_DEFAULT_RULES],
+    isTemplateLoaded: false,
+  }
+}
+
+function emptyDailyLog(dateStr) {
+  return {
+    date: dateStr,
+    rosterChecks: {},
+    caretakerAreaChecks: {},
+    washroomRoundChecks: {},
+    principalSignOff: {
+      signed: false,
+      signedBy: '',
+      signedAt: '',
+      note: '',
+    },
+  }
+}
+
+async function resolveWorkbookBranchId(req, branches) {
+  if (isBranchScoped(req.user)) {
+    return String(req.user.branchId || '1')
+  }
+  const requested = String(req.query?.branchId || req.body?.branchId || 'all').trim()
+  if (requested && requested !== 'all' && validBranchId(requested)) {
+    return requested
+  }
+  const firstReal = (branches || []).find((b) => String(b.id) !== 'all')
+  return String(firstReal?.id || '1')
+}
+
+async function loadWorkbookBundle(branchId, dateStr) {
+  await ensureDutySheetsTable()
+  const cleanBranch = String(branchId || '1')
+  const cleanDate = /^\d{4}-\d{2}-\d{2}$/.test(String(dateStr || ''))
+    ? String(dateStr)
+    : new Date().toISOString().slice(0, 10)
+
+  const rosterKey = `roster_${cleanBranch}`
+  const logKey = `daily_${cleanBranch}_${cleanDate}`
+  const [rows] = await db.query(
+    'SELECT sheet_key, record_data FROM staff_duty_sheets WHERE sheet_key IN (?, ?)',
+    [rosterKey, logKey],
+  )
+  const map = Object.fromEntries(rows.map((r) => [r.sheet_key, parseAdmissionData(r.record_data)]))
+  const rawRoster = map[rosterKey]
+  const workbook = rawRoster
+    ? {
+        ...emptyWorkbookForBranch(cleanBranch),
+        ...rawRoster,
+        branchId: cleanBranch,
+        isTemplateLoaded: true,
+      }
+    : emptyWorkbookForBranch(cleanBranch)
+  const dailyLog = {
+    ...emptyDailyLog(cleanDate),
+    ...(map[logKey] || {}),
+    date: cleanDate,
+  }
+  return { ...workbook, dailyLog }
+}
+
 export async function bootstrap(req, res) {
   const enabled = await isStaffDutiesEnabled(db)
   const role = req.user?.role
@@ -75,6 +162,8 @@ export async function bootstrap(req, res) {
   const canToggleFeature = role === ROLES.SUPER_ADMIN
   const catalog = await loadAcademicCatalog()
   const employees = await loadActiveStaffList(req)
+  const workbookBranchId = await resolveWorkbookBranchId(req, catalog.branches)
+  const requestedDate = String(req.query?.date || new Date().toISOString().slice(0, 10)).slice(0, 10)
 
   if (!enabled) {
     return res.json({
@@ -84,6 +173,7 @@ export async function bootstrap(req, res) {
       duties: [],
       employees: canManage ? employees : [],
       branches: catalog.branches,
+      workbook: emptyWorkbookForBranch(workbookBranchId),
       message: 'Staff Duties feature is currently disabled by Super Admin.',
     })
   }
@@ -125,6 +215,10 @@ export async function bootstrap(req, res) {
     )
   }
 
+  const workbook = await loadWorkbookBundle(workbookBranchId, requestedDate).catch(() =>
+    emptyWorkbookForBranch(workbookBranchId),
+  )
+
   return res.json({
     enabled: true,
     canManage,
@@ -132,6 +226,7 @@ export async function bootstrap(req, res) {
     duties: rows.map(serializeDutyRow),
     employees: canManage ? employees : [],
     branches: catalog.branches,
+    workbook,
   })
 }
 
@@ -391,4 +486,184 @@ export async function removeDuty(req, res) {
 
   await db.execute('DELETE FROM staff_duties WHERE id = ?', [id])
   return res.status(204).end()
+}
+
+export async function saveWorkbookRoster(req, res) {
+  const enabled = await isStaffDutiesEnabled(db)
+  if (!enabled) {
+    return res.status(403).json({ message: 'Staff Duties feature is currently disabled by Super Admin.' })
+  }
+  const catalog = await loadAcademicCatalog()
+  const branchId = await resolveWorkbookBranchId(req, catalog.branches)
+  const branchCheck = checkBranchAccess(req.user, branchId)
+  if (!branchCheck.allowed) {
+    return res.status(403).json({ message: 'You cannot modify duty sheets for another campus.' })
+  }
+
+  const body = req.body || {}
+  const sanitizeList = (arr, limit = 250) => (Array.isArray(arr) ? arr.slice(0, limit) : [])
+  const payload = {
+    branchId,
+    term: String(body.term || 'TERM 2').trim().slice(0, 64) || 'TERM 2',
+    rosterSlots: sanitizeList(body.rosterSlots).map((slot, idx) => ({
+      id: String(slot?.id || `rst-${Date.now().toString(36)}-${idx}`).slice(0, 80),
+      category: String(slot?.category || 'General Duty').trim().slice(0, 80),
+      checklistGroup: String(slot?.checklistGroup || slot?.category || 'General Duties').trim().slice(0, 80),
+      area: String(slot?.area || '').trim().slice(0, 160),
+      zone: String(slot?.zone || '').trim().slice(0, 120),
+      side: String(slot?.side || '').trim().slice(0, 64),
+      days: String(slot?.days || 'Daily (Mon - Sat)').trim().slice(0, 64),
+      inchargeNames: String(slot?.inchargeNames || '').trim().slice(0, 240),
+      alternateNames: String(slot?.alternateNames || '').trim().slice(0, 240),
+      timeSlot: String(slot?.timeSlot || '').trim().slice(0, 80),
+      includeInChecklist: Boolean(slot?.includeInChecklist),
+    })).filter((s) => s.area),
+    caretakers: sanitizeList(body.caretakers, 40)
+      .map((c) => String(c || '').trim().slice(0, 80))
+      .filter(Boolean),
+    caretakerAreas: sanitizeList(body.caretakerAreas).map((a, idx) => ({
+      id: String(a?.id || `ct-${Date.now().toString(36)}-${idx}`).slice(0, 80),
+      caretaker: String(a?.caretaker || '').trim().slice(0, 80),
+      taskLabel: String(a?.taskLabel || '').trim().slice(0, 140),
+      floor: String(a?.floor || '').trim().slice(0, 80),
+    })).filter((a) => a.caretaker && a.taskLabel),
+    washroomRounds: sanitizeList(body.washroomRounds, 24).map((w, idx) => ({
+      id: String(w?.id || `wr-${Date.now().toString(36)}-${idx}`).slice(0, 80),
+      timeSlot: String(w?.timeSlot || '').trim().slice(0, 40),
+      groundFloorStaff: String(w?.groundFloorStaff || '').trim().slice(0, 120),
+      secondFloorStaff: String(w?.secondFloorStaff || '').trim().slice(0, 120),
+    })).filter((w) => w.timeSlot),
+    kgCare: sanitizeList(body.kgCare, 40).map((k, idx) => ({
+      id: String(k?.id || `kg-${Date.now().toString(36)}-${idx}`).slice(0, 80),
+      classGroup: String(k?.classGroup || '').trim().slice(0, 80),
+      caretaker: String(k?.caretaker || '').trim().slice(0, 80),
+    })).filter((k) => k.classGroup),
+    caretakerRules: sanitizeList(body.caretakerRules, 50)
+      .map((r) => String(r || '').trim().slice(0, 300))
+      .filter(Boolean),
+    updatedBy: String(req.user?.displayName || req.user?.email || 'Admin'),
+    updatedAt: new Date().toISOString(),
+  }
+
+  await ensureDutySheetsTable()
+  const sheetKey = `roster_${branchId}`
+  await db.execute(
+    `INSERT INTO staff_duty_sheets (sheet_key, branch_id, sheet_type, sheet_date, record_data)
+     VALUES (?, ?, 'roster', '', ?)
+     ON DUPLICATE KEY UPDATE record_data = VALUES(record_data)`,
+    [sheetKey, branchId, JSON.stringify(payload)],
+  )
+  const dateStr = String(body.date || req.query?.date || new Date().toISOString().slice(0, 10)).slice(0, 10)
+  const workbook = await loadWorkbookBundle(branchId, dateStr)
+  return res.json({ workbook })
+}
+
+export async function loadWorkbookTemplate(req, res) {
+  const enabled = await isStaffDutiesEnabled(db)
+  if (!enabled) {
+    return res.status(403).json({ message: 'Staff Duties feature is currently disabled by Super Admin.' })
+  }
+  const catalog = await loadAcademicCatalog()
+  const branchId = await resolveWorkbookBranchId(req, catalog.branches)
+  const branchCheck = checkBranchAccess(req.user, branchId)
+  if (!branchCheck.allowed) {
+    return res.status(403).json({ message: 'You cannot load duty templates for another campus.' })
+  }
+
+  const template = buildTerm2WorkbookTemplate(branchId)
+  const payload = {
+    branchId,
+    ...template,
+    updatedBy: String(req.user?.displayName || req.user?.email || 'Admin'),
+    updatedAt: new Date().toISOString(),
+  }
+  await ensureDutySheetsTable()
+  await db.execute(
+    `INSERT INTO staff_duty_sheets (sheet_key, branch_id, sheet_type, sheet_date, record_data)
+     VALUES (?, ?, 'roster', '', ?)
+     ON DUPLICATE KEY UPDATE record_data = VALUES(record_data)`,
+    [`roster_${branchId}`, branchId, JSON.stringify(payload)],
+  )
+  const dateStr = String(req.body?.date || req.query?.date || new Date().toISOString().slice(0, 10)).slice(0, 10)
+  const workbook = await loadWorkbookBundle(branchId, dateStr)
+  return res.status(201).json({ workbook })
+}
+
+export async function updateWorkbookDailyLog(req, res) {
+  const enabled = await isStaffDutiesEnabled(db)
+  if (!enabled) {
+    return res.status(403).json({ message: 'Staff Duties feature is currently disabled by Super Admin.' })
+  }
+  const catalog = await loadAcademicCatalog()
+  const branchId = await resolveWorkbookBranchId(req, catalog.branches)
+  const branchCheck = checkBranchAccess(req.user, branchId)
+  if (!branchCheck.allowed) {
+    return res.status(403).json({ message: 'You cannot update daily duty logs for another campus.' })
+  }
+
+  const body = req.body || {}
+  const dateStr = /^\d{4}-\d{2}-\d{2}$/.test(String(body.date || ''))
+    ? String(body.date)
+    : new Date().toISOString().slice(0, 10)
+
+  await ensureDutySheetsTable()
+  const logKey = `daily_${branchId}_${dateStr}`
+  const [rows] = await db.query('SELECT record_data FROM staff_duty_sheets WHERE sheet_key = ? LIMIT 1', [logKey])
+  const currentLog = {
+    ...emptyDailyLog(dateStr),
+    ...(rows[0] ? parseAdmissionData(rows[0].record_data) : {}),
+    date: dateStr,
+  }
+
+  const actorName = String(req.user?.displayName || req.user?.email || 'Staff').trim()
+  const nowTime = new Date().toLocaleTimeString('en-IN', { hour: '2-digit', minute: '2-digit', hour12: true })
+  const section = String(body.section || '').trim()
+  const itemKey = String(body.itemKey || '').trim().slice(0, 120)
+  const status = ['Pending', 'Done', 'Not Done'].includes(String(body.status || ''))
+    ? String(body.status)
+    : 'Done'
+
+  if (section === 'principalSignOff') {
+    if (req.user?.role !== ROLES.SUPER_ADMIN && req.user?.role !== ROLES.ADMIN) {
+      return res.status(403).json({ message: 'Only Admin or Super Admin can sign off the Principal Checklist.' })
+    }
+    const signed = Boolean(body.signed)
+    currentLog.principalSignOff = {
+      signed,
+      signedBy: signed ? actorName : '',
+      signedAt: signed ? `${dateStr} ${nowTime}` : '',
+      note: String(body.note || '').trim().slice(0, 240),
+    }
+  } else if (section === 'roster' && itemKey) {
+    currentLog.rosterChecks[itemKey] = {
+      status,
+      signedBy: status === 'Pending' ? '' : (String(body.signedBy || '').trim() || actorName),
+      signedAt: status === 'Pending' ? '' : (String(body.signedAt || '').trim() || nowTime),
+      remarks: String(body.remarks || '').trim().slice(0, 200),
+    }
+  } else if (section === 'caretakerArea' && itemKey) {
+    currentLog.caretakerAreaChecks[itemKey] = {
+      status,
+      checkedBy: status === 'Pending' ? '' : actorName,
+      checkedAt: status === 'Pending' ? '' : nowTime,
+      remarks: String(body.remarks || '').trim().slice(0, 200),
+    }
+  } else if (section === 'washroomRound' && itemKey) {
+    currentLog.washroomRoundChecks[itemKey] = {
+      status,
+      staffName: String(body.staffName || '').trim() || actorName,
+      signedAt: status === 'Pending' ? '' : nowTime,
+      remarks: String(body.remarks || '').trim().slice(0, 200),
+    }
+  } else {
+    return res.status(400).json({ message: 'Valid checklist section and itemKey are required.' })
+  }
+
+  await db.execute(
+    `INSERT INTO staff_duty_sheets (sheet_key, branch_id, sheet_type, sheet_date, record_data)
+     VALUES (?, ?, 'daily_log', ?, ?)
+     ON DUPLICATE KEY UPDATE record_data = VALUES(record_data)`,
+    [logKey, branchId, dateStr, JSON.stringify(currentLog)],
+  )
+  return res.json({ dailyLog: currentLog })
 }

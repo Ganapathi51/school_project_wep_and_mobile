@@ -251,4 +251,165 @@ void main() {
 
     state.dispose();
   });
+
+  testWidgets('AdminEmployeeScreen renders Term Roster, Daily Checklist & Caretaker Rules from workbook API', (tester) async {
+    tester.view.physicalSize = const Size(1080, 2400);
+    tester.view.devicePixelRatio = 2.0;
+    addTearDown(() {
+      tester.view.resetPhysicalSize();
+      tester.view.resetDevicePixelRatio();
+    });
+
+    bool templateLoaded = false;
+    final checks = <String, dynamic>{};
+    bool principalSigned = false;
+
+    Map<String, dynamic> buildWorkbook() => {
+          'branchId': '1',
+          'term': 'TERM 2',
+          'isTemplateLoaded': templateLoaded,
+          'rosterSlots': templateLoaded
+              ? [
+                  {
+                    'id': 'rst-gate-1',
+                    'category': 'Gate Duty',
+                    'checklistGroup': 'I. Gate & Arrival',
+                    'area': 'Morning Gate Duty',
+                    'zone': 'Main Gate',
+                    'side': 'Arrival',
+                    'days': 'Mon - Wed',
+                    'inchargeNames': 'Rathi Baby, Jothi Lakshmi',
+                    'alternateNames': '',
+                    'timeSlot': '08:00 AM - 08:45 AM',
+                    'includeInChecklist': true,
+                  },
+                ]
+              : [],
+          'caretakerAreas': templateLoaded
+              ? [
+                  {'id': 'ct-v1', 'caretaker': 'Vasu', 'taskLabel': 'HIFZ Room', 'floor': 'Ground Floor'},
+                ]
+              : [],
+          'washroomRounds': templateLoaded
+              ? [
+                  {'id': 'wr-1', 'timeSlot': '10:30 AM', 'groundFloorStaff': 'Saba', 'secondFloorStaff': 'Kalai'},
+                ]
+              : [],
+          'caretakerRules': templateLoaded ? ['All 4 Aayas should reach by 7:45 AM.'] : [],
+          'dailyLog': {
+            'date': '2026-12-23',
+            'rosterChecks': checks,
+            'caretakerAreaChecks': {},
+            'washroomRoundChecks': {},
+            'principalSignOff': {
+              'signed': principalSigned,
+              'signedBy': principalSigned ? 'Super Admin' : '',
+              'signedAt': principalSigned ? '2026-12-23 09:00 AM' : '',
+            },
+          },
+        };
+
+    final mockHttp = MockClient((request) async {
+      final path = request.url.path;
+      if (path.endsWith('/auth/login')) {
+        return http.Response(
+          jsonEncode({
+            'token': 'owner_tok',
+            'user': {
+              'id': 1,
+              'email': 'owner@jhschool.local',
+              'role': 'super_admin',
+              'displayName': 'Super Admin',
+              'branchId': 'all',
+            },
+          }),
+          200,
+          headers: {'content-type': 'application/json'},
+        );
+      }
+      if (path.endsWith('/staff-duties/bootstrap')) {
+        return http.Response(
+          jsonEncode({
+            'enabled': true,
+            'canManage': true,
+            'canToggleFeature': true,
+            'duties': const [],
+            'employees': const [],
+            'branches': const [
+              {'id': '1', 'name': 'JH School Main'},
+            ],
+            'workbook': buildWorkbook(),
+          }),
+          200,
+          headers: {'content-type': 'application/json'},
+        );
+      }
+      if (path.endsWith('/staff-duties/workbook/load-template') && request.method == 'POST') {
+        templateLoaded = true;
+        return http.Response(
+          jsonEncode({'workbook': buildWorkbook()}),
+          201,
+          headers: {'content-type': 'application/json'},
+        );
+      }
+      if (path.endsWith('/staff-duties/workbook/daily-log') && request.method == 'PUT') {
+        final decoded = jsonDecode(request.body) as Map<String, dynamic>;
+        if (decoded['section'] == 'roster') {
+          checks[decoded['itemKey'].toString()] = {
+            'status': decoded['status'],
+            'signedBy': 'Super Admin',
+            'signedAt': '09:00 AM',
+          };
+        } else if (decoded['section'] == 'principalSignOff') {
+          principalSigned = decoded['signed'] == true;
+        }
+        return http.Response(
+          jsonEncode({'dailyLog': buildWorkbook()['dailyLog']}),
+          200,
+          headers: {'content-type': 'application/json'},
+        );
+      }
+      return http.Response('{}', 200, headers: {'content-type': 'application/json'});
+    });
+
+    final state = AppState(apiClient: ApiClient(httpClient: mockHttp));
+    await state.loginWithCredentials(email: 'owner@jhschool.local', password: 'pass', rememberMe: false);
+
+    await tester.pumpWidget(wrapScreen(AdminEmployeeScreen(state: state)));
+    await tester.pumpAndSettle();
+
+    await tester.tap(find.text('Staff Duties'));
+    await tester.pumpAndSettle();
+
+    await tester.tap(find.text('Term Roster'));
+    await tester.pumpAndSettle();
+    expect(find.text('Load Term 2 Duty Template'), findsOneWidget);
+
+    await tester.tap(find.text('Load Term 2 Duty Template'));
+    await tester.pumpAndSettle();
+    expect(find.text('Morning Gate Duty'), findsOneWidget);
+
+    await tester.ensureVisible(find.text('Daily Checklist'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Daily Checklist'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Done'));
+    await tester.pumpAndSettle();
+    expect(checks['rst-gate-1']?['status'], 'Done');
+
+    await tester.ensureVisible(find.text('Sign Off'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Sign Off'));
+    await tester.pumpAndSettle();
+    expect(principalSigned, isTrue);
+
+    await tester.ensureVisible(find.text('Caretakers & Rules'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Caretakers & Rules'));
+    await tester.pumpAndSettle();
+    expect(find.text('Vasu • HIFZ Room'), findsOneWidget);
+    expect(find.text('1. All 4 Aayas should reach by 7:45 AM.'), findsOneWidget);
+
+    state.dispose();
+  });
 }

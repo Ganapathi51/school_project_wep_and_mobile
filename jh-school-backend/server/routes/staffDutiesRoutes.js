@@ -17,6 +17,24 @@ router.put(
   requireRole(ROLES.SUPER_ADMIN),
   asyncRoute(staffDutiesController.toggleFeature),
 )
+router.put(
+  '/staff-duties/workbook/roster',
+  requireAuth,
+  requireRole(ROLES.SUPER_ADMIN, ROLES.ADMIN),
+  asyncRoute(staffDutiesController.saveWorkbookRoster),
+)
+router.post(
+  '/staff-duties/workbook/load-template',
+  requireAuth,
+  requireRole(ROLES.SUPER_ADMIN, ROLES.ADMIN),
+  asyncRoute(staffDutiesController.loadWorkbookTemplate),
+)
+router.put(
+  '/staff-duties/workbook/daily-log',
+  requireAuth,
+  requireRole(ROLES.SUPER_ADMIN, ROLES.ADMIN, ROLES.TEACHER, ROLES.ARABIC_STAFF),
+  asyncRoute(staffDutiesController.updateWorkbookDailyLog),
+)
 router.post(
   '/staff-duties',
   requireAuth,

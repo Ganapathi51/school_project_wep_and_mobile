@@ -760,8 +760,36 @@ class AdminService {
     return _client.get('/settings/bootstrap');
   }
 
-  Future<Map<String, dynamic>> fetchStaffDutiesBootstrap({String branchId = 'all'}) async {
-    return _client.get('/staff-duties/bootstrap', query: {'branchId': branchId});
+  Future<Map<String, dynamic>> fetchStaffDutiesBootstrap({
+    String branchId = 'all',
+    String? date,
+  }) async {
+    return _client.get('/staff-duties/bootstrap', query: {
+      'branchId': branchId,
+      if (date != null && date.isNotEmpty) 'date': date,
+    });
+  }
+
+  Future<Map<String, dynamic>> loadStaffDutyTemplate({
+    required String branchId,
+    String? date,
+  }) async {
+    return _client.post('/staff-duties/workbook/load-template', body: {
+      'branchId': branchId,
+      if (date != null && date.isNotEmpty) 'date': date,
+    });
+  }
+
+  Future<Map<String, dynamic>> saveStaffDutyWorkbookRoster(
+    Map<String, dynamic> payload,
+  ) async {
+    return _client.put('/staff-duties/workbook/roster', body: payload);
+  }
+
+  Future<Map<String, dynamic>> updateStaffDutyDailyLog(
+    Map<String, dynamic> payload,
+  ) async {
+    return _client.put('/staff-duties/workbook/daily-log', body: payload);
   }
 
   Future<Map<String, dynamic>> setStaffDutiesEnabled(bool enabled) async {
