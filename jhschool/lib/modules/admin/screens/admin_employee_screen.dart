@@ -1280,19 +1280,71 @@ class _AdminEmployeeScreenState extends State<AdminEmployeeScreen> {
           SizedBox(height: 8.h),
           Text('Timed Washroom Inspection Rounds', style: GoogleFonts.inter(fontSize: 13.sp, fontWeight: FontWeight.w800)),
           SizedBox(height: 6.h),
-          ...rounds.map((r) => Container(
-                margin: EdgeInsets.only(bottom: 6.h),
-                padding: EdgeInsets.all(10.w),
-                decoration: BoxDecoration(
-                  color: Colors.white,
-                  borderRadius: BorderRadius.circular(12.r),
-                  border: Border.all(color: const Color(0xFFE2E8F0)),
-                ),
-                child: Text(
-                  '${r['timeSlot']} — G.Floor: ${r['groundFloorStaff']} | S.Floor: ${r['secondFloorStaff']}',
-                  style: GoogleFonts.inter(fontSize: 11.5.sp, fontWeight: FontWeight.w600),
-                ),
-              )),
+          ...rounds.map((r) {
+            final wrChecks = (dailyLog['washroomRoundChecks'] as Map<String, dynamic>?) ?? const {};
+            final rId = (r['id'] ?? '').toString();
+            final gfKey = '${rId}_gf';
+            final sfKey = '${rId}_sf';
+            final gfSt = ((wrChecks[gfKey] as Map<String, dynamic>?)?['status'] ?? 'Pending').toString();
+            final sfSt = ((wrChecks[sfKey] as Map<String, dynamic>?)?['status'] ?? 'Pending').toString();
+            String nextCycle(String cur) => cur == 'Done' ? 'Not Done' : (cur == 'Not Done' ? 'Pending' : 'Done');
+            return Container(
+              margin: EdgeInsets.only(bottom: 8.h),
+              padding: EdgeInsets.all(10.w),
+              decoration: BoxDecoration(
+                color: Colors.white,
+                borderRadius: BorderRadius.circular(12.r),
+                border: Border.all(color: const Color(0xFFE2E8F0)),
+              ),
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Text(
+                    '${r['timeSlot']}',
+                    style: GoogleFonts.inter(fontSize: 11.5.sp, fontWeight: FontWeight.w800, color: const Color(0xFF1D4ED8)),
+                  ),
+                  SizedBox(height: 6.h),
+                  Row(
+                    children: [
+                      Expanded(
+                        child: Text('G.Floor: ${r['groundFloorStaff']}', style: GoogleFonts.inter(fontSize: 11.sp, fontWeight: FontWeight.w600)),
+                      ),
+                      InkWell(
+                        onTap: _workbookBusy ? null : () => _updateDailyChecklist(section: 'washroomRound', itemKey: gfKey, status: nextCycle(gfSt)),
+                        child: Container(
+                          padding: EdgeInsets.symmetric(horizontal: 8.w, vertical: 3.h),
+                          decoration: BoxDecoration(
+                            color: gfSt == 'Done' ? const Color(0xFFDCFCE7) : (gfSt == 'Not Done' ? const Color(0xFFFEE2E2) : const Color(0xFFF1F5F9)),
+                            borderRadius: BorderRadius.circular(8.r),
+                          ),
+                          child: Text(gfSt, style: GoogleFonts.inter(fontSize: 10.5.sp, fontWeight: FontWeight.w800)),
+                        ),
+                      ),
+                    ],
+                  ),
+                  SizedBox(height: 4.h),
+                  Row(
+                    children: [
+                      Expanded(
+                        child: Text('S.Floor: ${r['secondFloorStaff']}', style: GoogleFonts.inter(fontSize: 11.sp, fontWeight: FontWeight.w600)),
+                      ),
+                      InkWell(
+                        onTap: _workbookBusy ? null : () => _updateDailyChecklist(section: 'washroomRound', itemKey: sfKey, status: nextCycle(sfSt)),
+                        child: Container(
+                          padding: EdgeInsets.symmetric(horizontal: 8.w, vertical: 3.h),
+                          decoration: BoxDecoration(
+                            color: sfSt == 'Done' ? const Color(0xFFDCFCE7) : (sfSt == 'Not Done' ? const Color(0xFFFEE2E2) : const Color(0xFFF1F5F9)),
+                            borderRadius: BorderRadius.circular(8.r),
+                          ),
+                          child: Text(sfSt, style: GoogleFonts.inter(fontSize: 10.5.sp, fontWeight: FontWeight.w800)),
+                        ),
+                      ),
+                    ],
+                  ),
+                ],
+              ),
+            );
+          }),
         ],
         if (rules.isNotEmpty) ...[
           SizedBox(height: 8.h),

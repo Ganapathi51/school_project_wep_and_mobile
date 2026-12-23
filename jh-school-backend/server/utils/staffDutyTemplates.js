@@ -617,10 +617,10 @@ export function buildTerm2WorkbookTemplate(branchId = '1') {
   ]
 
   const kgCare = [
-    { id: `kg-${bId}-1`, classGroup: 'LKG Z, V', caretaker: 'Saba' },
-    { id: `kg-${bId}-2`, classGroup: 'LKG F, S', caretaker: 'Kalai' },
-    { id: `kg-${bId}-3`, classGroup: 'UKG Z, F', caretaker: 'Vasugi' },
-    { id: `kg-${bId}-4`, classGroup: 'UKG V, S', caretaker: 'Rajeswari' },
+    { id: `kg-${bId}-1`, classGroup: 'LKG Z, V', caretaker: 'Saba', otherDuty: 'Staff Toilet, Gate' },
+    { id: `kg-${bId}-2`, classGroup: 'LKG F, S', caretaker: 'Kalai', otherDuty: 'LKG Z, V' },
+    { id: `kg-${bId}-3`, classGroup: 'UKG Z, F', caretaker: 'Vasugi', otherDuty: 'LKG F, S' },
+    { id: `kg-${bId}-4`, classGroup: 'UKG V, S', caretaker: 'Rajeswari', otherDuty: 'UKG' },
   ]
 
   return {
