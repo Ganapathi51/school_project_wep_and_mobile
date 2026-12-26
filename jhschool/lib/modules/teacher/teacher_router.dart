@@ -4,6 +4,7 @@ import 'package:jhschool/modules/admin/screens/admin_events_screen.dart';
 import 'package:jhschool/modules/admin/screens/admin_fees_finance_screen.dart';
 import 'package:jhschool/modules/admin/screens/admin_incidents_screen.dart';
 import 'package:jhschool/modules/admin/screens/admin_property_maintenance_screen.dart';
+import 'package:jhschool/modules/shared/screens/leave_management_screen.dart';
 import 'package:jhschool/modules/admin/screens/admin_staff_salary_screen.dart';
 import 'package:jhschool/modules/admin/screens/admin_qr_attendance_screen.dart';
 import 'package:jhschool/modules/admin/screens/admin_teachers_screen.dart';
@@ -44,6 +45,8 @@ class TeacherRouter {
     'teacher-overview',
     'dashboard',
     'attendance',
+    'leave-requests',
+    'leave',
     'homework',
     'homework-mgmt',
     'timetable',
@@ -103,6 +106,9 @@ class TeacherRouter {
         return ExamResultsScreen(state: state);
       case 'attendance':
         return TeacherAttendanceScreen(state: state);
+      case 'leave-requests':
+      case 'leave':
+        return LeaveManagementScreen(state: state);
       case 'timetable':
       case 'academic':
         return TeacherTimetableScreen(state: state);

@@ -49,12 +49,18 @@ class AdminSummaryData {
   final double feeCollected;
   final double feeDue;
   final double feeRate;
+  final double todayCollected;
+  final int todayCount;
   final double attendanceRate;
   final int attendancePresent;
   final int attendanceAbsent;
   final int attendanceTotalRecords;
   final List<AdminClassFeeRow> feeRows;
   final List<Map<String, dynamic>> attendanceRows;
+  final int expiredDocuments;
+  final int expiringSoonDocuments;
+  final int documentAlertsTotal;
+  final List<Map<String, dynamic>> expiringDocuments;
 
   const AdminSummaryData({
     required this.branch,
@@ -70,12 +76,18 @@ class AdminSummaryData {
     required this.feeCollected,
     required this.feeDue,
     required this.feeRate,
+    this.todayCollected = 0,
+    this.todayCount = 0,
     required this.attendanceRate,
     required this.attendancePresent,
     required this.attendanceAbsent,
     required this.attendanceTotalRecords,
     required this.feeRows,
     required this.attendanceRows,
+    this.expiredDocuments = 0,
+    this.expiringSoonDocuments = 0,
+    this.documentAlertsTotal = 0,
+    this.expiringDocuments = const [],
   });
 
   factory AdminSummaryData.fromJson(Map<String, dynamic> json) {
@@ -85,9 +97,11 @@ class AdminSummaryData {
     final feeTotals = (fees['totals'] as Map<String, dynamic>?) ?? const {};
     final attendance = (json['attendance'] as Map<String, dynamic>?) ?? const {};
     final attTotals = (attendance['totals'] as Map<String, dynamic>?) ?? const {};
+    final docs = (json['documents'] as Map<String, dynamic>?) ?? const {};
 
     final rawFeeRows = (fees['rows'] as List?) ?? const [];
     final rawAttRows = (attendance['rows'] as List?) ?? const [];
+    final rawDocItems = (docs['items'] as List?) ?? const [];
 
     return AdminSummaryData(
       branch: (json['branch'] ?? 'all').toString(),
@@ -103,6 +117,8 @@ class AdminSummaryData {
       feeCollected: (feeTotals['collected'] as num?)?.toDouble() ?? 0,
       feeDue: (feeTotals['due'] as num?)?.toDouble() ?? 0,
       feeRate: (feeTotals['rate'] as num?)?.toDouble() ?? 0,
+      todayCollected: (feeTotals['todayCollected'] as num?)?.toDouble() ?? 0,
+      todayCount: (feeTotals['todayCount'] as num?)?.toInt() ?? 0,
       attendanceRate: (attTotals['averageRate'] as num?)?.toDouble() ?? 0,
       attendancePresent: (attTotals['present'] as num?)?.toInt() ?? 0,
       attendanceAbsent: (attTotals['absent'] as num?)?.toInt() ?? 0,
@@ -112,6 +128,10 @@ class AdminSummaryData {
           .map(AdminClassFeeRow.fromJson)
           .toList(),
       attendanceRows: rawAttRows.whereType<Map<String, dynamic>>().toList(),
+      expiredDocuments: (docs['expired'] as num?)?.toInt() ?? 0,
+      expiringSoonDocuments: (docs['dueSoon'] as num?)?.toInt() ?? 0,
+      documentAlertsTotal: (docs['totalAlerts'] as num?)?.toInt() ?? 0,
+      expiringDocuments: rawDocItems.whereType<Map<String, dynamic>>().toList(),
     );
   }
 }
@@ -494,6 +514,35 @@ class AdminService {
     );
   }
 
+  Future<Map<String, dynamic>> fetchDailyFeeCollection({
+    String branchId = 'all',
+    String? date,
+    String? from,
+    String? to,
+    String? className,
+    String? paymentMode,
+    String? feesGroupId,
+    String? feesTypeId,
+    String? status,
+    String? search,
+  }) async {
+    return _client.get(
+      '/reports/daily-fee-collection',
+      query: {
+        'branch': branchId,
+        if (date != null && date.isNotEmpty) 'date': date,
+        if (from != null && from.isNotEmpty) 'from': from,
+        if (to != null && to.isNotEmpty) 'to': to,
+        if (className != null && className != 'all') 'className': className,
+        if (paymentMode != null && paymentMode != 'all') 'paymentMode': paymentMode,
+        if (feesGroupId != null && feesGroupId != 'all') 'feesGroupId': feesGroupId,
+        if (feesTypeId != null && feesTypeId != 'all') 'feesTypeId': feesTypeId,
+        if (status != null && status != 'all') 'status': status,
+        if (search != null && search.isNotEmpty) 'search': search,
+      },
+    );
+  }
+
   AdminStudentItem _studentFromJson(Map<String, dynamic> json) {
     final photo = (json['studentPhoto'] ?? json['photo'] ?? '').toString();
     final avatar = photo.startsWith('http')
@@ -581,6 +630,9 @@ class AdminService {
     String? identifier,
     String? rollNo,
     String? qrCode,
+    String? barcode,
+    String? attendanceType,
+    String? status,
     String? className,
     String? section,
     String? attendanceMode,
@@ -596,6 +648,9 @@ class AdminService {
         'identifier': ?identifier,
         'rollNo': ?rollNo,
         'qrCode': ?qrCode,
+        'barcode': ?barcode,
+        'attendanceType': ?attendanceType,
+        'status': ?status,
         'className': ?className,
         'section': ?section,
         'attendanceMode': ?attendanceMode,
@@ -607,6 +662,51 @@ class AdminService {
 
   Future<Map<String, dynamic>> fetchAttendanceBootstrap() async {
     return _client.get('/attendance/bootstrap');
+  }
+
+  Future<Map<String, dynamic>> fetchAttendanceWindowStatus({String? date}) async {
+    return _client.get(
+      '/attendance/window-status',
+      query: {
+        if (date != null && date.isNotEmpty) 'date': date,
+      },
+    );
+  }
+
+  Future<Map<String, dynamic>> saveAttendanceWindowSettings(
+    Map<String, dynamic> settings,
+  ) async {
+    return _client.put(
+      '/qr-attendance/settings',
+      body: {'settings': settings},
+    );
+  }
+
+  Future<Map<String, dynamic>> fetchAttendanceApprovals({
+    String status = 'all',
+    String branchId = 'all',
+  }) async {
+    return _client.get(
+      '/attendance/approvals',
+      query: {
+        'status': status,
+        'branchId': branchId,
+      },
+    );
+  }
+
+  Future<Map<String, dynamic>> reviewAttendanceApproval({
+    required String id,
+    required String action,
+    String reviewNotes = '',
+  }) async {
+    return _client.put(
+      '/attendance/approvals/${Uri.encodeComponent(id)}/review',
+      body: {
+        'action': action,
+        if (reviewNotes.isNotEmpty) 'reviewNotes': reviewNotes,
+      },
+    );
   }
 
   Future<List<Map<String, dynamic>>> fetchEventsBootstrap() async {
@@ -648,6 +748,23 @@ class AdminService {
 
   Future<Map<String, dynamic>> fetchExamBootstrap() async {
     return _client.get('/exam/bootstrap');
+  }
+
+  Future<Map<String, dynamic>> publishReportCards({
+    bool? enabled,
+    String? mode,
+    String? examId,
+    bool? examPublished,
+  }) async {
+    return _client.put(
+      '/exam/report-cards/publish',
+      body: {
+        'enabled': ?enabled,
+        'mode': ?mode,
+        if (examId != null && examId.isNotEmpty) 'examId': examId,
+        'examPublished': ?examPublished,
+      },
+    );
   }
 
   Future<Map<String, dynamic>> fetchDailyActivitiesBootstrap() async {
@@ -745,6 +862,51 @@ class AdminService {
     return ((data['templates'] as List?) ?? const [])
         .whereType<Map<String, dynamic>>()
         .toList();
+  }
+
+  Future<Map<String, dynamic>> fetchCertificateBootstrap({
+    String branchId = 'all',
+  }) async {
+    return _client.get(
+      '/certificate-templates/bootstrap',
+      query: {'branch': branchId},
+    );
+  }
+
+  Future<Map<String, dynamic>> createCertificateTemplate(
+    Map<String, dynamic> payload,
+  ) async {
+    return _client.post('/certificate-templates', body: payload);
+  }
+
+  Future<Map<String, dynamic>> updateCertificateTemplate(
+    String id,
+    Map<String, dynamic> payload,
+  ) async {
+    return _client.put(
+      '/certificate-templates/${Uri.encodeComponent(id)}',
+      body: payload,
+    );
+  }
+
+  Future<void> deleteCertificateTemplate(String id) async {
+    await _client.delete('/certificate-templates/${Uri.encodeComponent(id)}');
+  }
+
+  Future<Map<String, dynamic>> issueCertificates(
+    Map<String, dynamic> payload,
+  ) async {
+    return _client.post('/issued-certificates/batch', body: payload);
+  }
+
+  Future<Map<String, dynamic>> updateIssuedCertificateStatus(
+    String id,
+    String status,
+  ) async {
+    return _client.put(
+      '/issued-certificates/${Uri.encodeComponent(id)}/status',
+      body: {'status': status},
+    );
   }
 
   Future<List<Map<String, dynamic>>> fetchIssuedIdCards({

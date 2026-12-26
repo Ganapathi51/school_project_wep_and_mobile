@@ -154,6 +154,7 @@ class _AdminReportsScreenState extends State<AdminReportsScreen>
               if (_liveSummary != null) ...[
                 _statRow('Total Students', '${_liveSummary!.totalStudents} (${_liveSummary!.activeStudents} active)'),
                 _statRow('Fee Collected', '₹ ${formatIndianNumber(_liveSummary!.feeCollected)} / ₹ ${formatIndianNumber(_liveSummary!.feeTarget)}'),
+                _statRow("Today's Fee Collection", '₹ ${formatIndianNumber(_liveSummary!.todayCollected)} (${_liveSummary!.todayCount} receipts)'),
                 _statRow('Attendance Rate', '${_liveSummary!.attendanceRate.toStringAsFixed(1)}%'),
               ] else ...[
                 _statRow('Last Generated', 'Today, 11:30 AM'),
@@ -463,6 +464,24 @@ class _AdminReportsScreenState extends State<AdminReportsScreen>
                   'View and download all institution reports',
                   style: GoogleFonts.inter(color: const Color(0xFFE0F2FE), fontSize: 12.sp, fontWeight: FontWeight.w500),
                 ),
+                if (_liveSummary != null) ...[
+                  SizedBox(height: 8.h),
+                  Container(
+                    padding: EdgeInsets.symmetric(horizontal: 10.w, vertical: 5.h),
+                    decoration: BoxDecoration(
+                      color: Colors.white.withValues(alpha: 0.16),
+                      borderRadius: BorderRadius.circular(10.r),
+                    ),
+                    child: Text(
+                      "Today's Collection: ₹ ${formatIndianNumber(_liveSummary!.todayCollected)} (${_liveSummary!.todayCount} receipts)",
+                      style: GoogleFonts.inter(
+                        color: Colors.white,
+                        fontSize: 11.sp,
+                        fontWeight: FontWeight.w700,
+                      ),
+                    ),
+                  ),
+                ],
               ],
             ),
           ),

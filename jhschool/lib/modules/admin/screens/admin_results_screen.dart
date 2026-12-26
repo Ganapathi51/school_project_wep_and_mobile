@@ -15,13 +15,20 @@ class AdminResultsScreen extends StatefulWidget {
 
 class _AdminResultsScreenState extends State<AdminResultsScreen> {
   int _selectedTerm = 0; // 0: Term 1, 1: Mid Term, 2: Unit Tests
+  bool _reportCardsEnabled = false;
+  String _reportCardMode = 'selected';
+  bool _publishBusy = false;
 
   List<Map<String, dynamic>> _classResults = [
     {
       'class': 'Class 10 - A',
       'students': 38,
+      'avgScore': '89.4%',
+      'prevAvg': '85.2%',
+      'prevExam': 'Mid-Term',
+      'avgDelta': 4.2,
       'passRate': '98.5%',
-      'topper': 'Aaliyah Mariyam (98%)',
+      'topper': 'Aaliyah Mariyam (98.0%)',
       'grade': 'A+',
       'status': 'Published',
       'color': const Color(0xFF1D4ED8),
@@ -29,8 +36,12 @@ class _AdminResultsScreenState extends State<AdminResultsScreen> {
     {
       'class': 'Class 10 - B',
       'students': 36,
+      'avgScore': '86.1%',
+      'prevAvg': '83.0%',
+      'prevExam': 'Mid-Term',
+      'avgDelta': 3.1,
       'passRate': '97.2%',
-      'topper': 'Thalha (95%)',
+      'topper': 'Thalha (95.0%)',
       'grade': 'A+',
       'status': 'Published',
       'color': const Color(0xFF059669),
@@ -38,8 +49,12 @@ class _AdminResultsScreenState extends State<AdminResultsScreen> {
     {
       'class': 'Class 9 - A',
       'students': 40,
+      'avgScore': '81.8%',
+      'prevAvg': '83.2%',
+      'prevExam': 'Mid-Term',
+      'avgDelta': -1.4,
       'passRate': '94.8%',
-      'topper': 'Mohamed Bilal (93%)',
+      'topper': 'Mohamed Bilal (93.0%)',
       'grade': 'A',
       'status': 'Published',
       'color': const Color(0xFF7C3AED),
@@ -47,13 +62,19 @@ class _AdminResultsScreenState extends State<AdminResultsScreen> {
     {
       'class': 'Class 8 - A',
       'students': 35,
+      'avgScore': '82.5%',
+      'prevAvg': '79.0%',
+      'prevExam': 'Mid-Term',
+      'avgDelta': 3.5,
       'passRate': '96.0%',
-      'topper': 'Fazullah (92%)',
+      'topper': 'Fazullah (92.0%)',
       'grade': 'A',
       'status': 'Under Review',
       'color': const Color(0xFFD97706),
     },
   ];
+  String _schoolAvgLabel = '84.6%';
+  String _schoolPrevCompareLabel = '+2.8% vs Prev';
 
   @override
   void initState() {
@@ -69,39 +90,225 @@ class _AdminResultsScreenState extends State<AdminResultsScreen> {
       final setups = ((boot['examSetups'] as List?) ?? const []).whereType<Map<String, dynamic>>().toList();
       final marks = ((boot['marksEntries'] as List?) ?? const []).whereType<Map<String, dynamic>>().toList();
       final students = ((boot['students'] as List?) ?? const []).whereType<Map<String, dynamic>>().toList();
-      if (setups.isEmpty) return;
+      final cfg = (boot['reportCardConfig'] as Map<String, dynamic>?) ?? const {};
+      final bool globalEnabled = cfg['enabled'] == true || boot['reportCardPublished'] == true;
+      final String mode = (cfg['mode'] ?? 'selected').toString();
+      final pubIds = ((cfg['publishedExamIds'] as List?) ?? const []).map((e) => e.toString()).toSet();
+      if (setups.isEmpty) {
+        setState(() {
+          _reportCardsEnabled = globalEnabled;
+          _reportCardMode = mode;
+        });
+        return;
+      }
 
       final studentNames = {for (final s in students) (s['id'] ?? '').toString(): (s['name'] ?? 'Student').toString()};
       const palette = [Color(0xFF1D4ED8), Color(0xFF059669), Color(0xFF7C3AED), Color(0xFFD97706)];
-      setState(() {
-        _classResults = setups.asMap().entries.map((entry) {
-          final ex = entry.value;
-          final exId = (ex['id'] ?? '').toString();
-          final exMarks = marks.where((m) => (m['examId'] ?? '').toString() == exId).toList();
-          int topScore = 0;
-          String topStudent = 'Top Scorer';
-          int passCount = 0;
-          for (final m in exMarks) {
-            final sc = (m['obtainedMarks'] as num?)?.toInt() ?? 0;
-            if (sc >= 35) passCount++;
-            if (sc > topScore) {
-              topScore = sc;
-              topStudent = '${studentNames[(m['studentId'] ?? '').toString()] ?? m['studentId']} ($sc%)';
+      final examStatsById = <String, Map<String, dynamic>>{};
+      double totalPctAll = 0;
+      int totalPctCount = 0;
+
+      final builtCards = setups.asMap().entries.map((entry) {
+        final ex = entry.value;
+        final exId = (ex['id'] ?? '').toString();
+        final exMarks = marks.where((m) => (m['examId'] ?? '').toString() == exId).toList();
+        double topPct = 0;
+        String topStudent = 'Top Scorer';
+        int passCount = 0;
+        double sumPct = 0;
+        double prevSumPct = 0;
+        int prevCount = 0;
+        String prevExamName = '';
+
+        for (final m in exMarks) {
+          final maxM = (m['maxMarks'] as num?)?.toDouble() ?? 100.0;
+          final obt = (m['obtainedMarks'] as num?)?.toDouble() ?? 0.0;
+          final pct = (m['percentage'] as num?)?.toDouble() ?? (maxM > 0 ? (obt * 100 / maxM) : 0.0);
+          final passM = (m['passMarks'] as num?)?.toDouble();
+          if (passM != null ? obt >= passM : pct >= 35.0) passCount++;
+          sumPct += pct;
+          totalPctAll += pct;
+          totalPctCount++;
+          if (pct > topPct) {
+            topPct = pct;
+            final pctStr = (pct - pct.roundToDouble()).abs() < 0.05
+                ? '${pct.round()}%'
+                : '${pct.toStringAsFixed(1)}%';
+            topStudent = '${studentNames[(m['studentId'] ?? '').toString()] ?? m['studentId']} ($pctStr)';
+          }
+          final pPct = (m['previousPercentage'] as num?)?.toDouble();
+          if (pPct != null) {
+            prevSumPct += pPct;
+            prevCount++;
+            if (prevExamName.isEmpty) {
+              prevExamName = (m['previousExamName'] ?? '').toString();
             }
           }
-          final passPct = exMarks.isNotEmpty ? '${(passCount * 100 / exMarks.length).toStringAsFixed(1)}%' : '96.0%';
-          return <String, dynamic>{
-            'class': '${ex['className'] ?? 'Class'} (${ex['examName'] ?? 'Exam'})',
-            'students': exMarks.isNotEmpty ? exMarks.length : 30,
-            'passRate': passPct,
-            'topper': topScore > 0 ? topStudent : 'Pending Marks',
-            'grade': topScore >= 90 ? 'A+' : 'A',
-            'status': (ex['status'] ?? 'Published').toString(),
-            'color': palette[entry.key % palette.length],
-          };
-        }).toList();
+        }
+        final avgPct = exMarks.isNotEmpty ? (sumPct / exMarks.length) : 0.0;
+        final prevAvgPct = prevCount > 0 ? (prevSumPct / prevCount) : null;
+        final avgDelta = prevAvgPct != null ? double.parse((avgPct - prevAvgPct).toStringAsFixed(1)) : null;
+        examStatsById[exId] = {'avg': avgPct};
+        final passPct = exMarks.isNotEmpty ? '${(passCount * 100 / exMarks.length).toStringAsFixed(1)}%' : '0.0%';
+        final isExamPublished = globalEnabled &&
+            (mode == 'all'
+                ? ex['reportCardPublished'] != false
+                : (ex['reportCardPublished'] == true || pubIds.contains(exId)));
+
+        return <String, dynamic>{
+          'examId': exId,
+          'reportCardPublished': isExamPublished,
+          'class': '${ex['className'] ?? 'Class'} (${ex['examName'] ?? 'Exam'})',
+          'students': exMarks.isNotEmpty ? exMarks.length : 0,
+          'avgScore': '${avgPct.toStringAsFixed(1)}%',
+          'prevAvg': prevAvgPct != null ? '${prevAvgPct.toStringAsFixed(1)}%' : null,
+          'prevExam': prevExamName,
+          'avgDelta': avgDelta,
+          'passRate': passPct,
+          'topper': exMarks.isNotEmpty ? topStudent : 'Pending Marks',
+          'grade': topPct >= 90 ? 'A+' : (topPct >= 80 ? 'A' : 'B+'),
+          'status': isExamPublished ? 'Published' : 'Hidden',
+          'color': palette[entry.key % palette.length],
+        };
+      }).toList();
+
+      setState(() {
+        _reportCardsEnabled = globalEnabled;
+        _reportCardMode = mode;
+        _classResults = builtCards;
+        if (totalPctCount > 0) {
+          _schoolAvgLabel = '${(totalPctAll / totalPctCount).toStringAsFixed(1)}%';
+          final withDelta = builtCards.where((c) => c['avgDelta'] != null).toList();
+          if (withDelta.isNotEmpty) {
+            final d = (withDelta.first['avgDelta'] as double);
+            _schoolPrevCompareLabel = '${d >= 0 ? '+' : ''}${d.toStringAsFixed(1)}% vs Prev';
+          }
+        }
       });
     } catch (_) {}
+  }
+
+  Future<void> _toggleGlobalReportCardPublish() async {
+    if (_publishBusy) return;
+    final nextEnabled = !_reportCardsEnabled;
+    setState(() => _publishBusy = true);
+    try {
+      if (widget.state.hasApiSession) {
+        final res = await widget.state.adminService.publishReportCards(
+          enabled: nextEnabled,
+          mode: nextEnabled ? 'all' : _reportCardMode,
+        );
+        if (!mounted) return;
+        await _loadLiveResults();
+        if (!mounted) return;
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(
+            content: Text((res['message'] ?? (nextEnabled ? 'Report cards published to parents!' : 'Report cards hidden from parents.')).toString()),
+            behavior: SnackBarBehavior.floating,
+          ),
+        );
+      } else {
+        setState(() {
+          _reportCardsEnabled = nextEnabled;
+          _classResults = _classResults.map((c) => {...c, 'status': nextEnabled ? 'Published' : 'Hidden', 'reportCardPublished': nextEnabled}).toList();
+        });
+      }
+    } catch (e) {
+      if (!mounted) return;
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(content: Text('Could not update report card visibility: $e'), behavior: SnackBarBehavior.floating),
+      );
+    } finally {
+      if (mounted) setState(() => _publishBusy = false);
+    }
+  }
+
+  Future<void> _toggleExamPublish(Map<String, dynamic> cr) async {
+    if (_publishBusy) return;
+    final examId = (cr['examId'] ?? '').toString();
+    if (examId.isEmpty) {
+      await _toggleGlobalReportCardPublish();
+      return;
+    }
+    final currentlyPublished = cr['reportCardPublished'] == true;
+    setState(() => _publishBusy = true);
+    try {
+      if (widget.state.hasApiSession) {
+        final res = await widget.state.adminService.publishReportCards(
+          examId: examId,
+          examPublished: !currentlyPublished,
+        );
+        if (!mounted) return;
+        await _loadLiveResults();
+        if (!mounted) return;
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(
+            content: Text((res['message'] ?? (!currentlyPublished ? 'Exam report card published!' : 'Exam report card hidden.')).toString()),
+            behavior: SnackBarBehavior.floating,
+          ),
+        );
+      }
+    } catch (e) {
+      if (!mounted) return;
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(content: Text('Could not toggle exam publish status: $e'), behavior: SnackBarBehavior.floating),
+      );
+    } finally {
+      if (mounted) setState(() => _publishBusy = false);
+    }
+  }
+
+  Widget _buildParentPublishBanner() {
+    return Container(
+      margin: EdgeInsets.only(bottom: 14.h),
+      padding: EdgeInsets.symmetric(horizontal: 14.w, vertical: 12.h),
+      decoration: BoxDecoration(
+        color: _reportCardsEnabled ? const Color(0xFFECFDF5) : const Color(0xFFFFFBEB),
+        borderRadius: BorderRadius.circular(16.r),
+        border: Border.all(
+          color: _reportCardsEnabled ? const Color(0xFFA7F3D0) : const Color(0xFFFDE68A),
+        ),
+      ),
+      child: Row(
+        children: [
+          Container(
+            padding: EdgeInsets.all(8.w),
+            decoration: BoxDecoration(
+              color: _reportCardsEnabled ? const Color(0xFF059669) : const Color(0xFFD97706),
+              borderRadius: BorderRadius.circular(12.r),
+            ),
+            child: Icon(
+              _reportCardsEnabled ? Icons.lock_open_rounded : Icons.lock_outline_rounded,
+              color: Colors.white,
+              size: 18.sp,
+            ),
+          ),
+          SizedBox(width: 10.w),
+          Expanded(
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Text(
+                  _reportCardsEnabled ? 'Parent Report Cards Enabled' : 'Report Cards Hidden from Parents',
+                  style: GoogleFonts.inter(fontSize: 12.5.sp, fontWeight: FontWeight.w800, color: const Color(0xFF0F172A)),
+                ),
+                Text(
+                  _reportCardsEnabled
+                      ? 'Parents & students can view published exam results.'
+                      : 'Toggle on to allow parents to view report cards.',
+                  style: GoogleFonts.inter(fontSize: 10.5.sp, color: const Color(0xFF475569)),
+                ),
+              ],
+            ),
+          ),
+          Switch.adaptive(
+            value: _reportCardsEnabled,
+            activeTrackColor: const Color(0xFF059669),
+            onChanged: _publishBusy ? null : (_) => _toggleGlobalReportCardPublish(),
+          ),
+        ],
+      ),
+    );
   }
 
   @override
@@ -121,6 +328,7 @@ class _AdminResultsScreenState extends State<AdminResultsScreen> {
                 child: Column(
                   crossAxisAlignment: CrossAxisAlignment.start,
                   children: [
+                    _buildParentPublishBanner(),
                     _buildMetricsOverview(),
                     SizedBox(height: 16.h),
                     Row(
@@ -208,15 +416,21 @@ class _AdminResultsScreenState extends State<AdminResultsScreen> {
             ),
           ),
           IconButton(
-            onPressed: () {
-              ScaffoldMessenger.of(context).showSnackBar(
-                const SnackBar(content: Text('Results published to student & parent apps!'), behavior: SnackBarBehavior.floating),
-              );
-            },
+            onPressed: _publishBusy ? null : _toggleGlobalReportCardPublish,
+            tooltip: _reportCardsEnabled ? 'Hide Report Cards from Parents' : 'Publish Report Cards to Parents',
             icon: Container(
               padding: const EdgeInsets.all(7),
-              decoration: BoxDecoration(color: Colors.white.withValues(alpha: 0.18), shape: BoxShape.circle),
-              child: const Icon(Icons.publish_rounded, color: Colors.white, size: 20),
+              decoration: BoxDecoration(
+                color: _reportCardsEnabled
+                    ? const Color(0xFF10B981).withValues(alpha: 0.9)
+                    : Colors.white.withValues(alpha: 0.18),
+                shape: BoxShape.circle,
+              ),
+              child: Icon(
+                _reportCardsEnabled ? Icons.lock_open_rounded : Icons.publish_rounded,
+                color: Colors.white,
+                size: 20,
+              ),
             ),
           ),
         ],
@@ -273,11 +487,11 @@ class _AdminResultsScreenState extends State<AdminResultsScreen> {
       children: [
         Expanded(child: _metricCard('School Pass', '98.4%', Icons.verified_rounded, const Color(0xFF059669))),
         SizedBox(width: 8.w),
-        Expanded(child: _metricCard('Avg Marks', '84.6%', Icons.trending_up_rounded, const Color(0xFF1D4ED8))),
+        Expanded(child: _metricCard('Avg Score %', _schoolAvgLabel, Icons.trending_up_rounded, const Color(0xFF1D4ED8))),
         SizedBox(width: 8.w),
-        Expanded(child: _metricCard('Candidates', '1,248', Icons.people_outline_rounded, const Color(0xFF7C3AED))),
+        Expanded(child: _metricCard('Vs Prev Exam', _schoolPrevCompareLabel, Icons.compare_arrows_rounded, const Color(0xFF7C3AED))),
         SizedBox(width: 8.w),
-        Expanded(child: _metricCard('Top 90%+', '312', Icons.workspace_premium_rounded, const Color(0xFFD97706))),
+        Expanded(child: _metricCard('Classes', '${_classResults.length}', Icons.workspace_premium_rounded, const Color(0xFFD97706))),
       ],
     );
   }
@@ -380,31 +594,74 @@ class _AdminResultsScreenState extends State<AdminResultsScreen> {
           Container(
             padding: EdgeInsets.all(10.w),
             decoration: BoxDecoration(color: const Color(0xFFF8FAFC), borderRadius: BorderRadius.circular(10.r)),
-            child: Row(
-              mainAxisAlignment: MainAxisAlignment.spaceBetween,
+            child: Column(
               children: [
-                Column(
-                  crossAxisAlignment: CrossAxisAlignment.start,
+                Row(
+                  mainAxisAlignment: MainAxisAlignment.spaceBetween,
                   children: [
-                    Text('Class Pass Rate', style: GoogleFonts.inter(fontSize: 10.sp, color: const Color(0xFF64748B))),
-                    Text(cr['passRate'], style: GoogleFonts.inter(fontSize: 15.sp, fontWeight: FontWeight.w900, color: const Color(0xFF059669))),
+                    Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        Text('Avg % / Pass Rate', style: GoogleFonts.inter(fontSize: 10.sp, color: const Color(0xFF64748B))),
+                        Text(
+                          '${cr['avgScore'] ?? cr['passRate']}  •  ${cr['passRate']} Pass',
+                          style: GoogleFonts.inter(fontSize: 13.5.sp, fontWeight: FontWeight.w900, color: const Color(0xFF059669)),
+                        ),
+                      ],
+                    ),
+                    SizedBox(width: 8.w),
+                    Expanded(
+                      child: Column(
+                        crossAxisAlignment: CrossAxisAlignment.end,
+                        children: [
+                          Text('Class Topper', style: GoogleFonts.inter(fontSize: 10.sp, color: const Color(0xFF64748B))),
+                          Text(
+                            cr['topper'],
+                            maxLines: 1,
+                            overflow: TextOverflow.ellipsis,
+                            style: GoogleFonts.inter(fontSize: 12.sp, fontWeight: FontWeight.w800, color: const Color(0xFF1D4ED8)),
+                          ),
+                        ],
+                      ),
+                    ),
                   ],
                 ),
-                SizedBox(width: 8.w),
-                Expanded(
-                  child: Column(
-                    crossAxisAlignment: CrossAxisAlignment.end,
+                if (cr['prevAvg'] != null) ...[
+                  SizedBox(height: 6.h),
+                  Row(
                     children: [
-                      Text('Class Topper', style: GoogleFonts.inter(fontSize: 10.sp, color: const Color(0xFF64748B))),
-                      Text(
-                        cr['topper'],
-                        maxLines: 1,
-                        overflow: TextOverflow.ellipsis,
-                        style: GoogleFonts.inter(fontSize: 12.sp, fontWeight: FontWeight.w800, color: const Color(0xFF1D4ED8)),
+                      const Icon(Icons.history_rounded, size: 13, color: Color(0xFF64748B)),
+                      SizedBox(width: 4.w),
+                      Expanded(
+                        child: Text(
+                          'Prev${(cr['prevExam'] ?? '').toString().isNotEmpty ? ' (${cr['prevExam']})' : ''}: ${cr['prevAvg']}',
+                          maxLines: 1,
+                          overflow: TextOverflow.ellipsis,
+                          style: GoogleFonts.inter(fontSize: 10.5.sp, color: const Color(0xFF475569), fontWeight: FontWeight.w600),
+                        ),
                       ),
+                      if (cr['avgDelta'] != null)
+                        Builder(builder: (_) {
+                          final d = cr['avgDelta'] as double;
+                          return Container(
+                            padding: EdgeInsets.symmetric(horizontal: 6.w, vertical: 1.5.h),
+                            decoration: BoxDecoration(
+                              color: d >= 0 ? const Color(0xFFDCFCE7) : const Color(0xFFFEE2E2),
+                              borderRadius: BorderRadius.circular(6.r),
+                            ),
+                            child: Text(
+                              '${d >= 0 ? '+' : ''}${d.toStringAsFixed(1)}%',
+                              style: GoogleFonts.inter(
+                                fontSize: 10.sp,
+                                fontWeight: FontWeight.w800,
+                                color: d >= 0 ? const Color(0xFF15803D) : const Color(0xFFB91C1C),
+                              ),
+                            ),
+                          );
+                        }),
                     ],
                   ),
-                ),
+                ],
               ],
             ),
           ),
@@ -412,14 +669,28 @@ class _AdminResultsScreenState extends State<AdminResultsScreen> {
           Row(
             mainAxisAlignment: MainAxisAlignment.end,
             children: [
-              OutlinedButton(
+              OutlinedButton.icon(
                 style: OutlinedButton.styleFrom(
                   padding: EdgeInsets.symmetric(horizontal: 10.w, vertical: 5.h),
                   shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(8.r)),
-                  side: const BorderSide(color: Color(0xFFCBD5E1)),
+                  side: BorderSide(
+                    color: isPublished ? const Color(0xFF059669) : const Color(0xFFD97706),
+                  ),
                 ),
-                onPressed: () {},
-                child: Text('Class Ledger', style: GoogleFonts.inter(fontSize: 11.sp, fontWeight: FontWeight.w700, color: const Color(0xFF475569))),
+                onPressed: _publishBusy ? null : () => _toggleExamPublish(cr),
+                icon: Icon(
+                  isPublished ? Icons.lock_open_rounded : Icons.publish_rounded,
+                  size: 14.sp,
+                  color: isPublished ? const Color(0xFF059669) : const Color(0xFFD97706),
+                ),
+                label: Text(
+                  isPublished ? 'Published' : 'Publish',
+                  style: GoogleFonts.inter(
+                    fontSize: 11.sp,
+                    fontWeight: FontWeight.w700,
+                    color: isPublished ? const Color(0xFF059669) : const Color(0xFFD97706),
+                  ),
+                ),
               ),
               SizedBox(width: 8.w),
               ElevatedButton.icon(

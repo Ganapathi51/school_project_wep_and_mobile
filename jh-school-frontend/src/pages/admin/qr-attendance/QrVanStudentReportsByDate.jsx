@@ -99,6 +99,7 @@ export function QrVanStudentReportsByDate() {
             studentId: personId,
             date,
             name: stu?.name || alloc.studentName || `Student ${idx + 1}`,
+            vanBarcode: stu?.vanBarcode || alloc.vanBarcode || `VAN-${stu?.admissionNo || personId}`,
             branchId,
             branchName: branchNameById.get(branchId) || 'Main Campus',
             routeId: String(route?.id || ''),
@@ -146,7 +147,7 @@ export function QrVanStudentReportsByDate() {
     setApplied({ ...draft })
     setPage(1)
     loadRange(draft.from, draft.to)
-    notify('Van / Bus student QR report generated.')
+    notify('Van / Bus student barcode report generated.')
   }
 
   const handleReset = () => {
@@ -159,20 +160,20 @@ export function QrVanStudentReportsByDate() {
   }
 
   const exportRows = () => [
-    ['Student Name', 'Route', 'Vehicle', 'Stoppage', 'Type', 'Date', 'Scan Time', 'Status'],
-    ...filtered.map((r) => [r.name, r.routeName, r.vehicleNo, r.stoppageName, r.attendanceType, r.date, r.scanTime, r.status]),
+    ['Student Name', 'Van Barcode', 'Route', 'Vehicle', 'Stoppage', 'Type', 'Date', 'Scan Time', 'Status'],
+    ...filtered.map((r) => [r.name, r.vanBarcode, r.routeName, r.vehicleNo, r.stoppageName, r.attendanceType, r.date, r.scanTime, r.status]),
   ]
 
   const handleCsv = () => {
     if (!filtered.length) return notify('No rows to export.', 'warning')
-    downloadTableCsv(`qr-van-student-report-${applied.from}-to-${applied.to}.csv`, exportRows())
-    notify('Van / Bus Student QR Report CSV exported.')
+    downloadTableCsv(`van-barcode-student-report-${applied.from}-to-${applied.to}.csv`, exportRows())
+    notify('Van / Bus Student Barcode Report CSV exported.')
   }
 
   const handlePrint = () => {
     if (!filtered.length) return notify('No rows to print.', 'warning')
-    openTablePrint(`Van / Bus Student QR Report (${applied.from} to ${applied.to})`, exportRows())
-    notify('Opening printable Van / Bus Student QR Report.')
+    openTablePrint(`Van / Bus Student Barcode Report (${applied.from} to ${applied.to})`, exportRows())
+    notify('Opening printable Van / Bus Student Barcode Report.')
   }
 
   return (
@@ -180,7 +181,7 @@ export function QrVanStudentReportsByDate() {
       <ToastHost toast={toast} onClose={clearToast} />
       <PageHeader
         title="Van Student Reports By Date"
-        subtitle="Track student transport boarding & drop QR scan history by date range"
+        subtitle="Track student transport boarding & drop Van Barcode scan history by date range"
       >
         <button type="button" onClick={handleCsv} className="inline-flex items-center gap-1.5 rounded-xl border border-slate-200 bg-white px-3.5 py-2 text-xs font-semibold text-slate-700 hover:bg-slate-50">
           <Download className="h-3.5 w-3.5" /> Export CSV
@@ -239,6 +240,7 @@ export function QrVanStudentReportsByDate() {
             <thead className="border-b border-slate-200 bg-slate-50/80 text-xs uppercase text-slate-500">
               <tr>
                 <th className="px-4 py-3">Student Name</th>
+                <th className="px-4 py-3">Van Barcode</th>
                 <th className="px-4 py-3">Route</th>
                 <th className="px-4 py-3">Vehicle</th>
                 <th className="px-4 py-3">Stoppage</th>
@@ -252,6 +254,7 @@ export function QrVanStudentReportsByDate() {
               {visible.map((r) => (
                 <tr key={r.id} className="hover:bg-slate-50/70">
                   <td className="px-4 py-3 font-medium text-slate-900">{r.name}</td>
+                  <td className="px-4 py-3 font-mono text-xs text-slate-700">{r.vanBarcode}</td>
                   <td className="px-4 py-3 text-slate-600">{r.routeName}</td>
                   <td className="px-4 py-3 font-mono text-xs text-slate-600">{r.vehicleNo}</td>
                   <td className="px-4 py-3 text-slate-600">{r.stoppageName}</td>
@@ -266,7 +269,7 @@ export function QrVanStudentReportsByDate() {
                 </tr>
               ))}
               {visible.length === 0 && (
-                <tr><td colSpan={8} className="px-4 py-10 text-center text-sm text-slate-400">No transport QR report rows matched your filter.</td></tr>
+                <tr><td colSpan={9} className="px-4 py-10 text-center text-sm text-slate-400">No transport barcode report rows matched your filter.</td></tr>
               )}
             </tbody>
           </table>

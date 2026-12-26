@@ -1,17 +1,22 @@
 import { useEffect, useMemo, useState } from 'react'
 import {
+  Award,
   BarChart3,
   CreditCard,
   Download,
   Eye,
   FileSpreadsheet,
   GraduationCap,
+  Lock,
   Printer,
   RefreshCw,
+  Unlock,
   Users,
   X,
 } from 'lucide-react'
 import { school } from '../../data/school'
+import { publishReportCards, useExamStore } from '../../data/examStore'
+import { DailyFeeCollectionWidget } from '../../components/DailyFeeCollectionWidget'
 import { fetchReportsSummary } from '../../data/reportsStore'
 import { downloadTableCsv, openTablePrint } from '../../lib/tableExport'
 import { cn } from '../../lib/utils'
@@ -28,6 +33,34 @@ export function AdminReports() {
   const [isPreviewOpen, setIsPreviewOpen] = useState(false)
   const [loading, setLoading] = useState(true)
   const [reportData, setReportData] = useState(null)
+  const examStore = useExamStore()
+  const [publishingReportCards, setPublishingReportCards] = useState(false)
+
+  const reportCfg = examStore.reportCardConfig || { enabled: false, mode: 'selected', publishedExamIds: [] }
+  const handleToggleGlobalPublish = async () => {
+    setPublishingReportCards(true)
+    try {
+      const nextEnabled = !reportCfg.enabled
+      const res = await publishReportCards({ enabled: nextEnabled, mode: nextEnabled ? 'all' : reportCfg.mode })
+      notify(res.message || (nextEnabled ? 'Report cards published to parents' : 'Report cards hidden from parents'))
+    } catch (error) {
+      notify(error.message || 'Could not update report card publish setting.', 'error')
+    } finally {
+      setPublishingReportCards(false)
+    }
+  }
+  const handleToggleSingleExamPublish = async (exam) => {
+    setPublishingReportCards(true)
+    try {
+      const isPub = Boolean(reportCfg.enabled && (reportCfg.mode === 'all' ? exam.reportCardPublished !== false : (exam.reportCardPublished === true || reportCfg.publishedExamIds?.includes(exam.id))))
+      const res = await publishReportCards({ examId: exam.id, examPublished: !isPub })
+      notify(res.message || (!isPub ? `Published ${exam.examName}` : `Hidden ${exam.examName}`))
+    } catch (error) {
+      notify(error.message || 'Could not update exam publish state.', 'error')
+    } finally {
+      setPublishingReportCards(false)
+    }
+  }
 
   const loadSummary = async (branch = selectedBranch, per = period) => {
     setLoading(true)
@@ -58,6 +91,14 @@ export function AdminReports() {
         count: fees ? `${money(fees.collected)} Collected` : 'Loading...',
         icon: CreditCard,
         color: 'bg-emerald-50 text-emerald-800',
+      },
+      {
+        id: 'daily_fees',
+        title: 'Daily Fee Collection Summary',
+        description: 'Combined daily receipts & paid invoices filterable by date, class, mode, fee type & status',
+        count: fees ? `Today: ${money(fees.todayCollected || 0)}` : 'Loading...',
+        icon: BarChart3,
+        color: 'bg-teal-50 text-teal-800',
       },
       {
         id: 'students',
@@ -192,7 +233,79 @@ export function AdminReports() {
         </div>
       </div>
 
-      <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-4 gap-4">
+      {examStore.loaded && !examStore.syncError && (
+        <div className={cn(
+          'rounded-2xl border p-4 shadow-xs space-y-3',
+          reportCfg.enabled ? 'border-emerald-200 bg-emerald-50/60' : 'border-amber-200 bg-amber-50/60',
+        )}>
+          <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+            <div className="flex items-start gap-3">
+              <span className={cn(
+                'flex h-9 w-9 shrink-0 items-center justify-center rounded-xl text-white',
+                reportCfg.enabled ? 'bg-emerald-600' : 'bg-amber-600',
+              )}>
+                <Award className="h-4 w-4" />
+              </span>
+              <div>
+                <div className="flex items-center gap-2 flex-wrap">
+                  <h2 className="text-sm font-bold text-slate-900">Parent Portal Report Card Publishing</h2>
+                  <span className={cn(
+                    'rounded-full px-2.5 py-0.5 text-[10px] font-bold',
+                    reportCfg.enabled ? 'bg-emerald-100 text-emerald-800' : 'bg-amber-100 text-amber-800',
+                  )}>
+                    {reportCfg.enabled ? 'Enabled for Parents & Students' : 'Hidden from Parents & Students'}
+                  </span>
+                </div>
+                <p className="text-xs text-slate-600 mt-0.5">
+                  Control when parents and students can view examination report cards across web and mobile apps.
+                  {reportCfg.updatedAt ? ` Last updated: ${new Date(reportCfg.updatedAt).toLocaleString()}` : ''}
+                </p>
+              </div>
+            </div>
+            <button
+              type="button"
+              disabled={publishingReportCards}
+              onClick={handleToggleGlobalPublish}
+              className={cn(
+                'inline-flex items-center gap-1.5 rounded-xl px-4 py-2 text-xs font-bold text-white shadow-xs transition-colors disabled:opacity-60 cursor-pointer',
+                reportCfg.enabled ? 'bg-slate-800 hover:bg-slate-900' : 'bg-emerald-700 hover:bg-emerald-800',
+              )}
+            >
+              {reportCfg.enabled ? <Lock className="h-3.5 w-3.5" /> : <Unlock className="h-3.5 w-3.5" />}
+              {publishingReportCards ? 'Saving...' : (reportCfg.enabled ? 'Hide Report Cards' : 'Enable & Publish All')}
+            </button>
+          </div>
+          {Array.isArray(examStore.examSetups) && examStore.examSetups.length > 0 && (
+            <div className="flex flex-wrap gap-2 pt-1">
+              {examStore.examSetups.map((ex) => {
+                const isPub = Boolean(reportCfg.enabled && (reportCfg.mode === 'all' ? ex.reportCardPublished !== false : (ex.reportCardPublished === true || reportCfg.publishedExamIds?.includes(ex.id))))
+                return (
+                  <button
+                    key={ex.id}
+                    type="button"
+                    disabled={publishingReportCards}
+                    onClick={() => handleToggleSingleExamPublish(ex)}
+                    className={cn(
+                      'inline-flex items-center gap-1.5 rounded-xl border px-3 py-1.5 text-[11px] font-semibold transition-colors cursor-pointer',
+                      isPub
+                        ? 'border-emerald-300 bg-white text-emerald-800 hover:bg-emerald-100/70'
+                        : 'border-slate-300 bg-white/80 text-slate-600 hover:bg-amber-100/60',
+                    )}
+                  >
+                    {isPub ? <Unlock className="h-3 w-3 text-emerald-600" /> : <Lock className="h-3 w-3 text-amber-600" />}
+                    <span>{ex.examName} ({ex.className})</span>
+                    <span className={cn('rounded px-1.5 py-0.5 text-[9.5px] font-bold', isPub ? 'bg-emerald-100 text-emerald-800' : 'bg-slate-100 text-slate-600')}>
+                      {isPub ? 'Published' : 'Hidden'}
+                    </span>
+                  </button>
+                )
+              })}
+            </div>
+          )}
+        </div>
+      )}
+
+      <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-5 gap-4">
         {reportTypes.map((rep) => {
           const Icon = rep.icon
           const isSelected = selectedReport === rep.id
@@ -230,6 +343,10 @@ export function AdminReports() {
         })}
       </div>
 
+      {selectedReport === 'daily_fees' ? (
+        <DailyFeeCollectionWidget selectedBranch={selectedBranch} onNotify={notify} />
+      ) : (
+        <>
       <div className="rounded-2xl bg-white p-4 shadow-xs border border-slate-200 flex flex-col lg:flex-row lg:items-center justify-between gap-3 text-xs">
         <div className="flex flex-wrap items-center gap-3">
           <div className="flex items-center gap-2">
@@ -466,6 +583,8 @@ export function AdminReports() {
           )}
         </div>
       </div>
+        </>
+      )}
 
       {isPreviewOpen && reportData && (
         <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/60 backdrop-blur-xs p-4 animate-fade-overlay">

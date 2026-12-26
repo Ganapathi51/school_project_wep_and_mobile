@@ -2,20 +2,29 @@ import { useEffect, useMemo, useState } from 'react'
 import { Link, useOutletContext } from 'react-router-dom'
 import { AnimatePresence, motion, useReducedMotion } from 'framer-motion'
 import {
+  AlertTriangle,
   ArrowRight,
   ArrowUpRight,
+  Award,
   BarChart3,
+  BellRing,
   BookOpen,
   Bus,
   Calendar as CalendarIcon,
+  CheckCircle2,
   ChevronLeft,
   ChevronRight,
+  Clock,
+  FileText,
   GraduationCap,
   IndianRupee,
+  Lock,
   Plus,
   Receipt,
   RefreshCw,
+  ShieldAlert,
   Truck,
+  Unlock,
   UserCheck,
   UserPlus,
   Users,
@@ -160,10 +169,17 @@ export function AdminDashboard() {
   const isSuperAdmin = currentUser?.role === 'super_admin'
   const isAdminRole = isSuperAdmin || currentUser?.role === 'admin'
   const [studentProfile, setStudentProfile] = useState(null)
+  const [studentAttendanceLive, setStudentAttendanceLive] = useState(null)
+  const [studentExamLive, setStudentExamLive] = useState(null)
+  const [teacherAttendanceLive, setTeacherAttendanceLive] = useState(null)
   const [reportSummary, setReportSummary] = useState(null)
   const [parentsCountLive, setParentsCountLive] = useState(null)
   const [employeesLive, setEmployeesLive] = useState(null)
   const [eventsLive, setEventsLive] = useState([])
+  const [documentsSummaryLive, setDocumentsSummaryLive] = useState(null)
+  const [docExpiryTab, setDocExpiryTab] = useState('all')
+  const [remindingDocId, setRemindingDocId] = useState('')
+  const [docReminderNotice, setDocReminderNotice] = useState('')
   const [dashboardLoading, setDashboardLoading] = useState(false)
   const [dashboardError, setDashboardError] = useState('')
   const [refreshTick, setRefreshTick] = useState(0)
@@ -195,10 +211,18 @@ export function AdminDashboard() {
       fetch('/api/employees/bootstrap', { credentials: 'same-origin' })
         .then((r) => (r.ok ? r.json() : null))
         .catch(() => null),
+      fetch(`/api/documents/summary?branch=${branchParam}`, { credentials: 'same-origin' })
+        .then((r) => (r.ok ? r.json() : null))
+        .catch(() => null),
     ])
-      .then(([summaryData, eventsData, parentsData, employeesData]) => {
+      .then(([summaryData, eventsData, parentsData, employeesData, docSummaryData]) => {
         if (!active) return
         setReportSummary(summaryData || null)
+        if (docSummaryData) {
+          setDocumentsSummaryLive(docSummaryData)
+        } else if (summaryData?.documents) {
+          setDocumentsSummaryLive(summaryData.documents)
+        }
         if (Array.isArray(eventsData?.events)) {
           setEventsLive(eventsData.events)
         }
@@ -222,12 +246,38 @@ export function AdminDashboard() {
   useEffect(() => {
     if (currentUser?.role !== 'student') return undefined
     let active = true
-    fetch('/api/students', { credentials: 'same-origin' })
+    Promise.all([
+      fetch('/api/students', { credentials: 'same-origin' })
+        .then((r) => (r.ok ? r.json() : null))
+        .catch(() => null),
+      fetch('/api/attendance/my-summary', { credentials: 'same-origin' })
+        .then((r) => (r.ok ? r.json() : null))
+        .catch(() => null),
+      fetch('/api/exam/bootstrap', { credentials: 'same-origin' })
+        .then((r) => (r.ok ? r.json() : null))
+        .catch(() => null),
+    ]).then(([data, attData, examData]) => {
+      if (!active) return
+      if (Array.isArray(data?.students) && data.students.length > 0) {
+        setStudentProfile(data.students[0])
+      }
+      if (attData) {
+        setStudentAttendanceLive(attData)
+      }
+      if (examData) {
+        setStudentExamLive(examData)
+      }
+    })
+    return () => { active = false }
+  }, [currentUser?.role])
+
+  useEffect(() => {
+    if (currentUser?.role !== 'teacher') return undefined
+    let active = true
+    fetch('/api/attendance/teacher-summary', { credentials: 'same-origin' })
       .then((r) => (r.ok ? r.json() : null))
       .then((data) => {
-        if (active && Array.isArray(data?.students) && data.students.length > 0) {
-          setStudentProfile(data.students[0])
-        }
+        if (active && data) setTeacherAttendanceLive(data)
       })
       .catch(() => {})
     return () => { active = false }
@@ -236,6 +286,67 @@ export function AdminDashboard() {
   const hasLiveSummary = Boolean(reportSummary && reportSummary.students && reportSummary.fees)
   const stats = currentBranch.stats || liveStats
   const branchMedia = BRANCH_IMAGES[selectedBranch] || BRANCH_IMAGES.all
+
+  const handleDashboardDocRemind = async (doc) => {
+    if (!doc?.id || doc.source !== 'documents') return
+    setRemindingDocId(doc.id)
+    setDocReminderNotice('')
+    try {
+      const res = await fetch(`/api/documents/${encodeURIComponent(doc.id)}/remind`, {
+        method: 'POST',
+        credentials: 'same-origin',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ milestone: doc.dueMilestone || '30d' }),
+      })
+      const data = await res.json().catch(() => ({}))
+      if (!res.ok) throw new Error(data.message || 'Failed to send reminder')
+      setDocReminderNotice(`Renewal reminder sent for "${doc.title}".`)
+    } catch (err) {
+      setDocReminderNotice(err.message || 'Unable to send document reminder.')
+    } finally {
+      setRemindingDocId('')
+    }
+  }
+
+  const documentExpiryData = documentsSummaryLive || reportSummary?.documents || {
+    expired: 0,
+    expiring1Day: 0,
+    expiring1Week: 0,
+    expiring1Month: 0,
+    dueSoon: 0,
+    totalAlerts: 0,
+    items: [],
+  }
+
+  const documentExpiryItems = useMemo(
+    () => (Array.isArray(documentExpiryData.items) ? documentExpiryData.items : []),
+    [documentExpiryData.items],
+  )
+
+  const filteredExpiryDocs = useMemo(() => {
+    if (docExpiryTab === 'expired') {
+      return documentExpiryItems.filter((d) => d.expiryStatus === 'Expired')
+    }
+    if (docExpiryTab === 'soon') {
+      return documentExpiryItems.filter((d) => d.expiryStatus !== 'Expired')
+    }
+    if (docExpiryTab === 'school') {
+      return documentExpiryItems.filter((d) => d.category === 'school')
+    }
+    if (docExpiryTab === 'staff_transport') {
+      return documentExpiryItems.filter((d) => d.category !== 'school')
+    }
+    return documentExpiryItems
+  }, [documentExpiryItems, docExpiryTab])
+
+  const formatDocDaysLabel = (doc) => {
+    if (!doc?.expiryDate) return 'No expiry'
+    if (doc.daysRemaining == null) return doc.expiryDate
+    if (doc.daysRemaining < 0) return `Expired ${Math.abs(doc.daysRemaining)}d ago`
+    if (doc.daysRemaining === 0) return 'Expires today'
+    if (doc.daysRemaining === 1) return 'Expires tomorrow'
+    return `${doc.daysRemaining} days left`
+  }
 
   const summaryStudents = reportSummary?.students?.totals || {}
   const summaryFees = reportSummary?.fees?.totals || {}
@@ -584,6 +695,7 @@ export function AdminDashboard() {
       { title: 'Class Schedule & Subjects', desc: 'View your class timetable and assigned subjects', to: '/admin/academics/class-schedule', icon: BookOpen },
       { title: 'Daily Homework Board', desc: 'Review daily assignments and submission dates', to: '/admin/homework/daily-board', icon: GraduationCap },
       { title: 'Exams & Online Quizzes', desc: 'View exam schedules, grades, and online tests', to: '/admin/online-exam', icon: BarChart3 },
+      { title: 'Leave Applications', desc: 'Apply for leave and track Principal approval', to: '/admin/leave-requests', icon: CalendarIcon },
       { title: 'Campus Events', desc: 'Upcoming school activities and academic calendar', to: '/admin/events/events', icon: CalendarIcon },
     ]
     return (
@@ -598,6 +710,81 @@ export function AdminDashboard() {
             {studentProfile?.admissionNo && <> &middot; Admission No: <strong className="font-mono text-slate-700">{studentProfile.admissionNo}</strong></>}
             {studentProfile?.class && <> &middot; Class: <strong className="text-slate-700">{studentProfile.class} ({studentProfile.section || 'A'})</strong></>}
           </p>
+        </div>
+
+        <div className="grid grid-cols-2 sm:grid-cols-4 gap-3">
+          <div className="rounded-2xl border border-rose-200 bg-rose-50/80 p-4 shadow-xs">
+            <p className="text-[11px] font-bold uppercase tracking-wider text-rose-700">Absence %</p>
+            <p className="mt-1 text-2xl font-black text-rose-700">
+              {studentAttendanceLive ? `${Number(studentAttendanceLive.absencePercentage || 0).toFixed(1)}%` : '0.0%'}
+            </p>
+            <p className="mt-0.5 text-[11px] text-rose-600">
+              {studentAttendanceLive ? `${studentAttendanceLive.daysAbsent || 0} absent day(s)` : 'Tracked automatically'}
+            </p>
+          </div>
+          <div className="rounded-2xl border border-emerald-200 bg-emerald-50/80 p-4 shadow-xs">
+            <p className="text-[11px] font-bold uppercase tracking-wider text-emerald-700">Attendance %</p>
+            <p className="mt-1 text-2xl font-black text-emerald-700">
+              {studentAttendanceLive ? `${Number(studentAttendanceLive.percentage || 0).toFixed(1)}%` : '0.0%'}
+            </p>
+            <p className="mt-0.5 text-[11px] text-emerald-600">
+              {studentAttendanceLive ? `${studentAttendanceLive.daysPresent || 0} present day(s)` : 'School register & QR'}
+            </p>
+          </div>
+          <div className="rounded-2xl border border-slate-200/80 bg-white p-4 shadow-xs">
+            <p className="text-[11px] font-bold uppercase tracking-wider text-slate-500">Leave Days</p>
+            <p className="mt-1 text-2xl font-black text-slate-800">{studentAttendanceLive?.leaveDays ?? 0}</p>
+            <p className="mt-0.5 text-[11px] text-slate-400">Approved leave</p>
+          </div>
+          <div className="rounded-2xl border border-slate-200/80 bg-white p-4 shadow-xs">
+            <p className="text-[11px] font-bold uppercase tracking-wider text-slate-500">Working Days</p>
+            <p className="mt-1 text-2xl font-black text-[#0F3A78]">{studentAttendanceLive?.totalWorkingDays ?? 0}</p>
+            <p className="mt-0.5 text-[11px] text-slate-400">Recorded sessions</p>
+          </div>
+        </div>
+        <div className="rounded-2xl border border-slate-200/80 bg-white p-5 shadow-xs">
+          <div className="flex items-center justify-between gap-3 flex-wrap">
+            <div className="flex items-center gap-2.5">
+              <span className={`flex h-9 w-9 items-center justify-center rounded-xl ${studentExamLive?.reportCardPublished ? 'bg-emerald-50 text-emerald-700' : 'bg-amber-50 text-amber-700'}`}>
+                {studentExamLive?.reportCardPublished ? <Award className="h-4 w-4" /> : <Lock className="h-4 w-4" />}
+              </span>
+              <div>
+                <h2 className="text-sm font-bold text-slate-900">Report Cards &amp; Exam Results</h2>
+                <p className="text-xs text-slate-500">
+                  {studentExamLive?.reportCardPublished
+                    ? 'Published by Admin'
+                    : 'Awaiting Admin approval & publication'}
+                </p>
+              </div>
+            </div>
+            <span className={`rounded-full px-2.5 py-0.5 text-[10.5px] font-bold ${studentExamLive?.reportCardPublished ? 'bg-emerald-100 text-emerald-800' : 'bg-amber-100 text-amber-800'}`}>
+              {studentExamLive?.reportCardPublished ? 'Published' : 'Locked by Admin'}
+            </span>
+          </div>
+          {!studentExamLive?.reportCardPublished ? (
+            <p className="mt-3 rounded-xl border border-amber-200 bg-amber-50/70 px-3.5 py-2.5 text-xs text-amber-800">
+              Your exam report cards are not visible yet. Parents and students can view report cards once the Admin enables and publishes them.
+            </p>
+          ) : Array.isArray(studentExamLive?.examSummaries) && studentExamLive.examSummaries.length > 0 ? (
+            <div className="mt-3 grid grid-cols-1 sm:grid-cols-2 gap-2.5">
+              {studentExamLive.examSummaries.slice(-2).reverse().map((sum) => (
+                <div key={sum.examId} className="rounded-xl border border-slate-200 bg-slate-50/70 px-3.5 py-2.5 flex items-center justify-between text-xs">
+                  <div>
+                    <p className="font-bold text-slate-900">{sum.examName || sum.examId}</p>
+                    <p className="text-[11px] text-slate-500">
+                      {sum.totalObtained}/{sum.totalMax} marks
+                      {sum.previousPercentage != null ? ` · Prev (${sum.previousExamName}): ${sum.previousPercentage}%` : ''}
+                    </p>
+                  </div>
+                  <span className="rounded-lg bg-blue-50 px-2.5 py-1 font-mono font-bold text-blue-800">
+                    {sum.percentage}%
+                  </span>
+                </div>
+              ))}
+            </div>
+          ) : (
+            <p className="mt-3 text-xs text-slate-500">Report cards are enabled; no evaluated exam marks have been posted yet.</p>
+          )}
         </div>
         <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
           {quickLinks.map((item) => {
@@ -625,6 +812,7 @@ export function AdminDashboard() {
       { title: 'Teacher Schedule & Academics', desc: 'Manage assigned classes, subjects, and weekly timetables', to: '/admin/academics/teacher-schedule', icon: BookOpen },
       { title: 'Student Attendance & QR Check-In', desc: 'Mark daily student attendance and QR scans', to: '/admin/attendance/student', icon: UserCheck },
       { title: 'Homework & Evaluations', desc: 'Publish daily homework and grade student submissions', to: '/admin/homework/daily-board', icon: GraduationCap },
+      { title: 'Leave Requests', desc: 'Submit leave applications and track Principal approval', to: '/admin/leave-requests', icon: CalendarIcon },
       { title: 'Exams & Marks Entry', desc: 'Manage exam schedules, mark entries, and online tests', to: '/admin/exams/mark-entries', icon: BarChart3 },
     ]
     return (
@@ -638,6 +826,82 @@ export function AdminDashboard() {
             Campus: <strong className="text-slate-700">{currentBranch?.name}</strong>
             {currentUser.employeeId && <> &middot; Linked Faculty ID: <strong className="font-mono text-slate-700">{currentUser.employeeId}</strong></>}
           </p>
+        </div>
+
+        <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
+          <div className="rounded-2xl border border-rose-200 bg-rose-50/80 p-4 shadow-xs">
+            <p className="text-[11px] font-bold uppercase tracking-wider text-rose-700">My Absence %</p>
+            <p className="mt-1 text-2xl font-black text-rose-700">
+              {teacherAttendanceLive ? `${Number(teacherAttendanceLive.staffAbsencePercentage || 0).toFixed(1)}%` : '0.0%'}
+            </p>
+            <p className="mt-0.5 text-[11px] text-rose-600">
+              {teacherAttendanceLive
+                ? `${teacherAttendanceLive.staffAbsentDays || 0} absent / ${teacherAttendanceLive.staffTotalDays || 0} days`
+                : 'Personal staff register'}
+            </p>
+          </div>
+          <div className="rounded-2xl border border-amber-200 bg-amber-50/80 p-4 shadow-xs">
+            <p className="text-[11px] font-bold uppercase tracking-wider text-amber-800">Students Absence %</p>
+            <p className="mt-1 text-2xl font-black text-amber-800">
+              {teacherAttendanceLive ? `${Number(teacherAttendanceLive.classAbsencePercentage || 0).toFixed(1)}%` : '0.0%'}
+            </p>
+            <p className="mt-0.5 text-[11px] text-amber-700">
+              {teacherAttendanceLive
+                ? `${teacherAttendanceLive.classAbsentCount || 0} absent / ${teacherAttendanceLive.classTotalRecords || 0} logs`
+                : 'Class student attendance'}
+            </p>
+          </div>
+          <div className="rounded-2xl border border-emerald-200 bg-emerald-50/80 p-4 shadow-xs">
+            <p className="text-[11px] font-bold uppercase tracking-wider text-emerald-700">Students Present %</p>
+            <p className="mt-1 text-2xl font-black text-emerald-700">
+              {teacherAttendanceLive ? `${Number(teacherAttendanceLive.classAttendancePercentage || 0).toFixed(1)}%` : '0.0%'}
+            </p>
+            <p className="mt-0.5 text-[11px] text-emerald-600">Overall class presence</p>
+          </div>
+        </div>
+        <div className="rounded-2xl border border-slate-200/80 bg-white p-5 shadow-xs">
+          <div className="flex items-center justify-between gap-3 flex-wrap">
+            <div className="flex items-center gap-2.5">
+              <span className={`flex h-9 w-9 items-center justify-center rounded-xl ${studentExamLive?.reportCardPublished ? 'bg-emerald-50 text-emerald-700' : 'bg-amber-50 text-amber-700'}`}>
+                {studentExamLive?.reportCardPublished ? <Award className="h-4 w-4" /> : <Lock className="h-4 w-4" />}
+              </span>
+              <div>
+                <h2 className="text-sm font-bold text-slate-900">Report Cards &amp; Exam Results</h2>
+                <p className="text-xs text-slate-500">
+                  {studentExamLive?.reportCardPublished
+                    ? 'Published by Admin'
+                    : 'Awaiting Admin approval & publication'}
+                </p>
+              </div>
+            </div>
+            <span className={`rounded-full px-2.5 py-0.5 text-[10.5px] font-bold ${studentExamLive?.reportCardPublished ? 'bg-emerald-100 text-emerald-800' : 'bg-amber-100 text-amber-800'}`}>
+              {studentExamLive?.reportCardPublished ? 'Published' : 'Locked by Admin'}
+            </span>
+          </div>
+          {!studentExamLive?.reportCardPublished ? (
+            <p className="mt-3 rounded-xl border border-amber-200 bg-amber-50/70 px-3.5 py-2.5 text-xs text-amber-800">
+              Your exam report cards are not visible yet. Parents and students can view report cards once the Admin enables and publishes them.
+            </p>
+          ) : Array.isArray(studentExamLive?.examSummaries) && studentExamLive.examSummaries.length > 0 ? (
+            <div className="mt-3 grid grid-cols-1 sm:grid-cols-2 gap-2.5">
+              {studentExamLive.examSummaries.slice(-2).reverse().map((sum) => (
+                <div key={sum.examId} className="rounded-xl border border-slate-200 bg-slate-50/70 px-3.5 py-2.5 flex items-center justify-between text-xs">
+                  <div>
+                    <p className="font-bold text-slate-900">{sum.examName || sum.examId}</p>
+                    <p className="text-[11px] text-slate-500">
+                      {sum.totalObtained}/{sum.totalMax} marks
+                      {sum.previousPercentage != null ? ` · Prev (${sum.previousExamName}): ${sum.previousPercentage}%` : ''}
+                    </p>
+                  </div>
+                  <span className="rounded-lg bg-blue-50 px-2.5 py-1 font-mono font-bold text-blue-800">
+                    {sum.percentage}%
+                  </span>
+                </div>
+              ))}
+            </div>
+          ) : (
+            <p className="mt-3 text-xs text-slate-500">Report cards are enabled; no evaluated exam marks have been posted yet.</p>
+          )}
         </div>
         <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
           {teacherLinks.map((item) => {
@@ -1647,6 +1911,193 @@ export function AdminDashboard() {
       </div>
 
       {/* ========================================================= */}
+      {/* DOCUMENT EXPIRY & FOLLOW-UP PANEL                         */}
+      {/* ========================================================= */}
+      <motion.div
+        {...fadeUp(0.41)}
+        className="rounded-2xl border border-slate-200/80 bg-white p-5 shadow-xs space-y-4"
+      >
+        <div className="flex flex-col md:flex-row md:items-center justify-between gap-3 border-b border-slate-100 pb-3">
+          <div className="flex items-center gap-2.5">
+            <div className={cn(
+              'flex h-9 w-9 items-center justify-center rounded-xl',
+              documentExpiryData.expired > 0 ? 'bg-rose-50 text-rose-600' : documentExpiryData.dueSoon > 0 ? 'bg-amber-50 text-amber-600' : 'bg-emerald-50 text-emerald-600',
+            )}>
+              <ShieldAlert className="h-4.5 w-4.5" />
+            </div>
+            <div>
+              <div className="flex items-center gap-2">
+                <h2 className="text-sm font-bold text-slate-900">Document Expiry &amp; Follow-Up</h2>
+                {documentExpiryData.totalAlerts > 0 ? (
+                  <span className="rounded-full bg-rose-100 px-2 py-0.5 text-[10.5px] font-bold text-rose-700">
+                    {documentExpiryData.totalAlerts} Needs Action
+                  </span>
+                ) : (
+                  <span className="rounded-full bg-emerald-100 px-2 py-0.5 text-[10.5px] font-bold text-emerald-700">
+                    All Valid
+                  </span>
+                )}
+              </div>
+              <p className="text-xs text-slate-400">
+                Expired or soon-to-expire school certificates, staff/student records, and transport permits
+              </p>
+            </div>
+          </div>
+
+          <div className="flex flex-wrap items-center gap-2">
+            <span className="inline-flex items-center gap-1 rounded-lg border border-rose-200 bg-rose-50 px-2.5 py-1 text-xs font-bold text-rose-700">
+              <AlertTriangle className="h-3.5 w-3.5" /> {documentExpiryData.expired || 0} Expired
+            </span>
+            <span className="inline-flex items-center gap-1 rounded-lg border border-amber-200 bg-amber-50 px-2.5 py-1 text-xs font-bold text-amber-700">
+              <Clock className="h-3.5 w-3.5" /> {documentExpiryData.dueSoon || 0} Expiring &le;30d
+            </span>
+            <Link
+              to="/admin/documents/school"
+              className="inline-flex items-center gap-1 rounded-lg bg-[#0F3A78] px-3 py-1.5 text-xs font-semibold text-white hover:bg-[#1765B5] transition-colors"
+            >
+              Manage Documents <ArrowRight className="h-3.5 w-3.5" />
+            </Link>
+          </div>
+        </div>
+
+        <div className="flex flex-wrap items-center justify-between gap-2">
+          <div className="inline-flex flex-wrap rounded-xl bg-slate-100 p-1 text-xs font-semibold">
+            {[
+              { id: 'all', label: `All (${documentExpiryItems.length})` },
+              { id: 'expired', label: `Expired (${documentExpiryData.expired || 0})` },
+              { id: 'soon', label: `Expiring Soon (${documentExpiryData.dueSoon || 0})` },
+              { id: 'school', label: 'School Docs' },
+              { id: 'staff_transport', label: 'Staff / Student / Fleet' },
+            ].map((t) => (
+              <button
+                key={t.id}
+                type="button"
+                onClick={() => setDocExpiryTab(t.id)}
+                className={cn(
+                  'rounded-lg px-2.5 py-1 transition-all cursor-pointer',
+                  docExpiryTab === t.id ? 'bg-white text-[#0F3A78] shadow-xs' : 'text-slate-500 hover:text-slate-700',
+                )}
+              >
+                {t.label}
+              </button>
+            ))}
+          </div>
+
+          {docReminderNotice && (
+            <span className="text-xs font-medium text-emerald-700 bg-emerald-50 border border-emerald-200 rounded-lg px-2.5 py-1">
+              {docReminderNotice}
+            </span>
+          )}
+        </div>
+
+        {filteredExpiryDocs.length === 0 ? (
+          <div className="flex flex-col sm:flex-row items-center justify-between gap-3 rounded-xl border border-dashed border-slate-200 bg-slate-50/70 px-4 py-5">
+            <div className="flex items-center gap-3">
+              <CheckCircle2 className="h-5 w-5 text-emerald-600 shrink-0" />
+              <div>
+                <p className="text-xs font-bold text-slate-800">
+                  {documentExpiryItems.length === 0
+                    ? 'No expired or expiring documents within the next 30 days.'
+                    : 'No documents match the selected expiry filter.'}
+                </p>
+                <p className="text-[11px] text-slate-500">
+                  Upload Fire Safety NOC, Recognition, Staff Licence, or Vehicle permits with expiry dates to track renewals automatically.
+                </p>
+              </div>
+            </div>
+            <Link
+              to="/admin/documents/reminders"
+              className="shrink-0 rounded-lg border border-slate-200 bg-white px-3 py-1.5 text-xs font-semibold text-slate-700 hover:border-[#1765B5]/40 hover:text-[#0F3A78]"
+            >
+              View Renewal Log
+            </Link>
+          </div>
+        ) : (
+          <div className="overflow-x-auto">
+            <table className="w-full text-left text-xs">
+              <thead>
+                <tr className="border-b border-slate-100 text-[11px] uppercase tracking-wider text-slate-400">
+                  <th className="pb-2.5 pr-3 font-semibold">Document</th>
+                  <th className="pb-2.5 px-3 font-semibold">Category / Owner</th>
+                  <th className="pb-2.5 px-3 font-semibold">Campus</th>
+                  <th className="pb-2.5 px-3 font-semibold">Expiry Date</th>
+                  <th className="pb-2.5 px-3 font-semibold">Urgency</th>
+                  <th className="pb-2.5 pl-3 text-right font-semibold">Follow-Up</th>
+                </tr>
+              </thead>
+              <tbody className="divide-y divide-slate-100">
+                {filteredExpiryDocs.slice(0, 8).map((doc) => {
+                  const isExpired = doc.expiryStatus === 'Expired'
+                  const isOneDay = doc.expiryStatus === 'Expiring in 1 Day'
+                  const badgeCls = isExpired
+                    ? 'bg-rose-100 text-rose-800 border-rose-200'
+                    : isOneDay
+                      ? 'bg-rose-50 text-rose-700 border-rose-200'
+                      : doc.expiryStatus === 'Expiring in 1 Week'
+                        ? 'bg-amber-50 text-amber-800 border-amber-200'
+                        : 'bg-blue-50 text-blue-700 border-blue-200'
+                  const manageLink =
+                    doc.category === 'transport'
+                      ? '/admin/transport/vehicles'
+                      : `/admin/documents/${doc.category || 'school'}`
+
+                  return (
+                    <tr key={doc.id} className="hover:bg-slate-50/70">
+                      <td className="py-2.5 pr-3">
+                        <div className="flex items-center gap-2">
+                          <FileText className="h-4 w-4 shrink-0 text-slate-400" />
+                          <div>
+                            <p className="font-semibold text-slate-900">{doc.title}</p>
+                            <p className="text-[11px] text-slate-400">
+                              {doc.docType}{doc.documentNumber ? ` · #${doc.documentNumber}` : ''}
+                            </p>
+                          </div>
+                        </div>
+                      </td>
+                      <td className="py-2.5 px-3">
+                        <span className="inline-flex rounded-md bg-slate-100 px-1.5 py-0.5 text-[10px] font-bold uppercase text-slate-600">
+                          {doc.category}
+                        </span>
+                        <p className="mt-0.5 text-[11px] text-slate-600 truncate max-w-[180px]">{doc.ownerName}</p>
+                      </td>
+                      <td className="py-2.5 px-3 text-slate-600">{doc.branchName || `Campus ${doc.branchId}`}</td>
+                      <td className="py-2.5 px-3 font-mono text-[11.5px] font-semibold text-slate-700">{doc.expiryDate}</td>
+                      <td className="py-2.5 px-3">
+                        <span className={cn('inline-flex items-center gap-1 rounded-full border px-2 py-0.5 text-[10.5px] font-bold', badgeCls)}>
+                          {formatDocDaysLabel(doc)}
+                        </span>
+                      </td>
+                      <td className="py-2.5 pl-3 text-right">
+                        <div className="inline-flex items-center gap-1.5">
+                          {doc.source === 'documents' && (
+                            <button
+                              type="button"
+                              disabled={remindingDocId === doc.id}
+                              onClick={() => handleDashboardDocRemind(doc)}
+                              className="inline-flex items-center gap-1 rounded-lg border border-amber-200 bg-amber-50 px-2.5 py-1 text-[11px] font-semibold text-amber-800 hover:bg-amber-100 disabled:opacity-50 cursor-pointer"
+                            >
+                              <BellRing className="h-3 w-3" />
+                              {remindingDocId === doc.id ? 'Sending...' : 'Remind'}
+                            </button>
+                          )}
+                          <Link
+                            to={manageLink}
+                            className="inline-flex items-center gap-1 rounded-lg border border-slate-200 bg-white px-2.5 py-1 text-[11px] font-semibold text-[#0F3A78] hover:border-[#1765B5]/40 hover:bg-blue-50/50"
+                          >
+                            Renew
+                          </Link>
+                        </div>
+                      </td>
+                    </tr>
+                  )
+                })}
+              </tbody>
+            </table>
+          </div>
+        )}
+      </motion.div>
+
+      {/* ========================================================= */}
       {/* ROW 4: CLASS-WISE FEE RECOVERY MATRIX                     */}
       {/* ========================================================= */}
       <motion.div
@@ -2042,6 +2493,13 @@ export function AdminDashboard() {
                 className="flex items-center justify-between rounded-xl border border-slate-200/70 bg-slate-50/60 px-3 py-2.5 font-semibold text-slate-700 hover:border-[#1765B5]/40 hover:bg-blue-50/50 hover:text-[#0F3A78] transition-colors"
               >
                 <span>Reports &amp; Analytics</span>
+                <ArrowRight className="h-3.5 w-3.5" />
+              </Link>
+              <Link
+                to="/admin/certificates"
+                className="flex items-center justify-between rounded-xl border border-slate-200/70 bg-slate-50/60 px-3 py-2.5 font-semibold text-slate-700 hover:border-[#1765B5]/40 hover:bg-blue-50/50 hover:text-[#0F3A78] transition-colors"
+              >
+                <span>Certificate Templates</span>
                 <ArrowRight className="h-3.5 w-3.5" />
               </Link>
               <Link

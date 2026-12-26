@@ -628,11 +628,33 @@ class _StudentDetailsPopupSheetState extends State<StudentDetailsPopupSheet> {
             if (_sections['exams'] is Map)
               _sectionCard(
                 'Examination Results',
-                marks.isEmpty
-                    ? [_kv('Marks', 'No exam scores recorded yet')]
-                    : marks
-                        .map((m) => _kv('${m['subjectName']}', '${m['obtainedMarks']} / ${m['maxMarks']} (${m['examName']})'))
-                        .toList(),
+                [
+                  if (ex['latestExam'] is Map)
+                    _kv(
+                      'Latest vs Previous',
+                      ex['previousExam'] is Map
+                          ? '${ex['latestExam']['examName']}: ${ex['latestExam']['percentage']}%  |  Prev (${ex['previousExam']['examName']}): ${ex['previousExam']['percentage']}%'
+                          : '${ex['latestExam']['examName']}: ${ex['latestExam']['percentage']}% (First exam)',
+                    ),
+                  if (marks.isEmpty)
+                    _kv('Marks', 'No exam scores recorded yet')
+                  else
+                    ...marks.map((m) {
+                      final maxM = (m['maxMarks'] as num?)?.toDouble() ?? 100.0;
+                      final obt = (m['obtainedMarks'] as num?)?.toDouble() ?? 0.0;
+                      final pct = (m['percentage'] as num?)?.toDouble() ??
+                          (maxM > 0 ? (obt * 100 / maxM) : 0.0);
+                      final prevPct = (m['previousPercentage'] as num?)?.toDouble();
+                      final delta = (m['percentageDelta'] as num?)?.toDouble();
+                      final prevText = prevPct != null
+                          ? ' | Prev (${m['previousExamName'] ?? ''}): ${prevPct.toStringAsFixed(1)}%${delta != null ? ' (${delta >= 0 ? '+' : ''}${delta.toStringAsFixed(1)}%)' : ''}'
+                          : '';
+                      return _kv(
+                        '${m['subjectName']}',
+                        '${pct.toStringAsFixed(1)}% (${m['obtainedMarks']}/${m['maxMarks']} • ${m['examName']})$prevText',
+                      );
+                    }),
+                ],
                 badge: 'Avg ${ex['averagePercentage'] ?? 0}%',
               ),
           ],

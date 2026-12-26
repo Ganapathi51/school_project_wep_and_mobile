@@ -3,6 +3,7 @@ import 'package:flutter/services.dart';
 import 'package:flutter_animate/flutter_animate.dart';
 import 'package:flutter_screenutil/flutter_screenutil.dart';
 import 'package:google_fonts/google_fonts.dart';
+import 'package:jhschool/models/models.dart';
 import 'package:jhschool/state/app_state.dart';
 import 'package:jhschool/widgets/notification_sheet.dart';
 
@@ -21,10 +22,15 @@ class _ExamResultsScreenState extends State<ExamResultsScreen> {
   ResultTab _activeTab = ResultTab.annual;
   String _selectedTerm = 'Term – II (2025 – 2026)';
   int _selectedStudentIndex = 0;
+  bool _isLockedByAdmin = false;
   String _totalMarksText = '500';
   String _scoredMarksText = '461';
-  String _percentageText = '92.20%';
+  String _percentageText = '92.2%';
   String _overallGrade = 'A+';
+  String _prevExamName = 'Term – I (2025 – 2026)';
+  String _prevPercentageText = '88.4%';
+  double? _overallDelta = 3.8;
+  List<Map<String, dynamic>> _liveExamBuckets = const [];
 
   List<String> _termOptions = [
     'Term – II (2025 – 2026)',
@@ -42,6 +48,9 @@ class _ExamResultsScreenState extends State<ExamResultsScreen> {
       'status': 'Pass',
       'grade': 'A+',
       'percentage': '96%',
+      'prevPercentage': '91.5%',
+      'prevExam': 'Half Yearly',
+      'delta': 4.5,
       'name': 'Arun K',
       'roll': '014',
       'gradeColor': const Color(0xFF1D4ED8),
@@ -58,6 +67,9 @@ class _ExamResultsScreenState extends State<ExamResultsScreen> {
       'status': 'Pass',
       'grade': 'A',
       'percentage': '92%',
+      'prevPercentage': '89.0%',
+      'prevExam': 'Half Yearly',
+      'delta': 3.0,
       'name': 'Priya S',
       'roll': '022',
       'gradeColor': const Color(0xFFDC2626),
@@ -74,6 +86,9 @@ class _ExamResultsScreenState extends State<ExamResultsScreen> {
       'status': 'Pass',
       'grade': 'A',
       'percentage': '90%',
+      'prevPercentage': '91.5%',
+      'prevExam': 'Half Yearly',
+      'delta': -1.5,
       'name': 'Karthik R',
       'roll': '008',
       'gradeColor': const Color(0xFF16A34A),
@@ -89,7 +104,10 @@ class _ExamResultsScreenState extends State<ExamResultsScreen> {
       'year': '2024 – 2025',
       'status': 'Pass',
       'grade': 'A',
-      'percentage': '88%',
+      'percentage': '88.0%',
+      'prevPercentage': '84.0%',
+      'prevExam': 'Half Yearly',
+      'delta': 4.0,
       'name': 'Ananya M',
       'roll': '019',
       'gradeColor': const Color(0xFFD97706),
@@ -105,7 +123,10 @@ class _ExamResultsScreenState extends State<ExamResultsScreen> {
       'year': '2024 – 2025',
       'status': 'Pass',
       'grade': 'B+',
-      'percentage': '85%',
+      'percentage': '85.0%',
+      'prevPercentage': '82.0%',
+      'prevExam': 'Half Yearly',
+      'delta': 3.0,
       'name': 'Rahul V',
       'roll': '031',
       'gradeColor': const Color(0xFF7C3AED),
@@ -125,6 +146,10 @@ class _ExamResultsScreenState extends State<ExamResultsScreen> {
       'iconColor': const Color(0xFF2563EB),
       'maxMarks': 100,
       'scored': 96,
+      'pct': 96.0,
+      'prevPct': 90.0,
+      'prevExam': 'Term – I',
+      'delta': 6.0,
       'grade': 'A+',
     },
     {
@@ -133,6 +158,10 @@ class _ExamResultsScreenState extends State<ExamResultsScreen> {
       'iconColor': const Color(0xFF2563EB),
       'maxMarks': 100,
       'scored': 92,
+      'pct': 92.0,
+      'prevPct': 86.0,
+      'prevExam': 'Term – I',
+      'delta': 6.0,
       'grade': 'A+',
     },
     {
@@ -141,6 +170,10 @@ class _ExamResultsScreenState extends State<ExamResultsScreen> {
       'iconColor': const Color(0xFF2563EB),
       'maxMarks': 100,
       'scored': 90,
+      'pct': 90.0,
+      'prevPct': 92.0,
+      'prevExam': 'Term – I',
+      'delta': -2.0,
       'grade': 'A',
     },
     {
@@ -149,6 +182,10 @@ class _ExamResultsScreenState extends State<ExamResultsScreen> {
       'iconColor': const Color(0xFF2563EB),
       'maxMarks': 100,
       'scored': 88,
+      'pct': 88.0,
+      'prevPct': 84.0,
+      'prevExam': 'Term – I',
+      'delta': 4.0,
       'grade': 'A',
     },
     {
@@ -157,6 +194,10 @@ class _ExamResultsScreenState extends State<ExamResultsScreen> {
       'iconColor': const Color(0xFF2563EB),
       'maxMarks': 100,
       'scored': 95,
+      'pct': 95.0,
+      'prevPct': 90.0,
+      'prevExam': 'Term – I',
+      'delta': 5.0,
       'grade': 'A+',
     },
   ];
@@ -190,12 +231,35 @@ class _ExamResultsScreenState extends State<ExamResultsScreen> {
     return Icons.menu_book_rounded;
   }
 
+  String _fmtCompactPct(double pct) {
+    return (pct - pct.roundToDouble()).abs() < 0.05
+        ? '${pct.round()}%'
+        : '${pct.toStringAsFixed(1)}%';
+  }
+
   Future<void> _loadLiveResults() async {
     final state = widget.state;
     if (state == null || !state.hasApiSession) return;
     try {
       final boot = await state.studentService.fetchExamBootstrap();
       if (!mounted) return;
+      if (!boot.reportCardPublished) {
+        setState(() {
+          _isLockedByAdmin = true;
+          _liveExamBuckets = const [];
+          _annualResults = const [];
+          _subjectMarks = const [];
+          _selectedStudentIndex = 0;
+          _totalMarksText = '0';
+          _scoredMarksText = '0';
+          _percentageText = '0%';
+          _overallGrade = '-';
+          _prevExamName = '';
+          _prevPercentageText = '';
+          _overallDelta = null;
+        });
+        return;
+      }
       final studentId = state.authUser?.studentId;
       var entries = studentId != null && studentId.isNotEmpty
           ? boot.marksEntries
@@ -209,54 +273,157 @@ class _ExamResultsScreenState extends State<ExamResultsScreen> {
             .toList();
       }
 
-      setState(() {
-        if (boot.examTerms.isNotEmpty) {
-          _termOptions = boot.examTerms
-              .map((t) => '${t['name'] ?? 'Term'} (${t['academicYear'] ?? '2026-2027'})')
-              .toList();
-          _selectedTerm = _termOptions.first;
-        }
-        if (entries.isNotEmpty) {
-          int totalMax = 0;
-          int totalScored = 0;
-          _subjectMarks = entries.map((m) {
-            final scored = (m['obtainedMarks'] as num?)?.toInt() ?? 0;
-            const maxMarks = 100;
+      final activeStudentId = (entries.firstOrNull?['studentId'] ?? '').toString();
+      final studentSummaries = boot.examSummaries
+          .where((s) => (s['studentId'] ?? '').toString() == activeStudentId)
+          .toList();
+
+      final groupedByExam = <String, List<Map<String, dynamic>>>{};
+      for (final m in entries) {
+        final exId = (m['examId'] ?? '').toString();
+        groupedByExam.putIfAbsent(exId, () => <Map<String, dynamic>>[]).add(m);
+      }
+
+      final builtBuckets = <Map<String, dynamic>>[];
+      if (groupedByExam.isNotEmpty) {
+        final orderedExamIds = studentSummaries.isNotEmpty
+            ? studentSummaries.map((s) => (s['examId'] ?? '').toString()).toList()
+            : groupedByExam.keys.toList();
+        for (final exId in orderedExamIds) {
+          final exEntries = groupedByExam[exId] ?? const [];
+          if (exEntries.isEmpty) continue;
+          final sum = studentSummaries.cast<Map<String, dynamic>?>().firstWhere(
+                (s) => (s?['examId'] ?? '').toString() == exId,
+                orElse: () => null,
+              );
+          final firstM = exEntries.first;
+          final examName = (sum?['examName'] ?? firstM['examName'] ?? exId).toString();
+          final academicYear = (sum?['academicYear'] ?? firstM['academicYear'] ?? '2026-2027').toString();
+          final label = academicYear.isNotEmpty ? '$examName ($academicYear)' : examName;
+
+          double totalMax = 0;
+          double totalScored = 0;
+          final subjectRows = exEntries.map((m) {
+            final maxMarks = (m['maxMarks'] as num?)?.toDouble() ?? 100.0;
+            final scored = (m['obtainedMarks'] as num?)?.toDouble() ?? 0.0;
             totalMax += maxMarks;
             totalScored += scored;
-            final pct = (scored / maxMarks) * 100;
+            final pct = (m['percentage'] as num?)?.toDouble() ??
+                (maxMarks > 0 ? (scored / maxMarks) * 100 : 0.0);
+            final prevPct = (m['previousPercentage'] as num?)?.toDouble();
+            final delta = (m['percentageDelta'] as num?)?.toDouble();
             return {
               'subject': (m['subject'] ?? 'Subject').toString(),
               'icon': _subjectIcon((m['subject'] ?? '').toString()),
               'iconColor': const Color(0xFF2563EB),
-              'maxMarks': maxMarks,
-              'scored': scored,
+              'maxMarks': maxMarks.round(),
+              'scored': scored.round(),
+              'pct': double.parse(pct.toStringAsFixed(1)),
+              'prevPct': prevPct != null ? double.parse(prevPct.toStringAsFixed(1)) : null,
+              'prevExam': (m['previousExamName'] ?? '').toString(),
+              'delta': delta != null ? double.parse(delta.toStringAsFixed(1)) : null,
               'grade': _gradeForPct(pct, boot.gradeRanges),
             };
           }).toList();
-          final pct = totalMax > 0 ? (totalScored / totalMax) * 100 : 0.0;
-          _totalMarksText = '$totalMax';
-          _scoredMarksText = '$totalScored';
-          _percentageText = '${pct.toStringAsFixed(1)}%';
-          _overallGrade = _gradeForPct(pct, boot.gradeRanges);
-          _annualResults = [
-            {
-              ..._annualResults.first,
-              'title': _selectedTerm.split('(').first.trim(),
-              'class': state.currentUser.className.isNotEmpty
-                  ? state.currentUser.className
-                  : _annualResults.first['class'],
-              'name': state.currentUser.name,
-              'roll': state.currentUser.rollNumber,
-              'grade': _overallGrade,
-              'percentage': '${pct.round()}%',
-            },
-          ];
+
+          final pct = (sum?['percentage'] as num?)?.toDouble() ??
+              (totalMax > 0 ? (totalScored / totalMax) * 100 : 0.0);
+          final prevPct = (sum?['previousPercentage'] as num?)?.toDouble();
+          final delta = (sum?['percentageDelta'] as num?)?.toDouble();
+
+          builtBuckets.add({
+            'examId': exId,
+            'label': label,
+            'title': examName,
+            'year': academicYear.isNotEmpty ? academicYear : '2026-2027',
+            'totalMax': totalMax.round(),
+            'totalScored': totalScored.round(),
+            'pct': double.parse(pct.toStringAsFixed(1)),
+            'prevExam': (sum?['previousExamName'] ?? '').toString(),
+            'prevPct': prevPct != null ? double.parse(prevPct.toStringAsFixed(1)) : null,
+            'delta': delta != null ? double.parse(delta.toStringAsFixed(1)) : null,
+            'grade': _gradeForPct(pct, boot.gradeRanges),
+            'subjects': subjectRows,
+          });
+        }
+      }
+
+      setState(() {
+        _isLockedByAdmin = false;
+        _selectedStudentIndex = 0;
+        if (builtBuckets.isNotEmpty) {
+          final latestFirst = builtBuckets.reversed.toList();
+          _liveExamBuckets = latestFirst;
+          _termOptions = latestFirst.map((b) => b['label'].toString()).toList();
+          _applyExamBucket(latestFirst.first, state);
+          final tpl = _annualResults.isNotEmpty
+              ? _annualResults.first
+              : <String, dynamic>{
+                  'status': 'Pass',
+                  'class': 'Class',
+                  'gradeColor': const Color(0xFF1D4ED8),
+                  'gradeBg': const Color(0xFFDBEAFE),
+                  'avatarBg': const Color(0xFFDBEAFE),
+                  'avatarIcon': Icons.face_rounded,
+                  'avatarColor': const Color(0xFF1D4ED8),
+                  'gender': 'boy',
+                };
+          final curUser = state.currentUser;
+          final resolvedClass = curUser is StudentProfile && curUser.className.isNotEmpty
+              ? curUser.className
+              : (curUser is TeacherProfile ? curUser.classAssigned : (tpl['class'] ?? 'Class').toString());
+          final resolvedName = curUser is StudentProfile
+              ? curUser.name
+              : (state.authUser?.displayName ?? 'Student');
+          final resolvedRoll = curUser is StudentProfile
+              ? curUser.rollNo.toString().padLeft(3, '0')
+              : '001';
+          _annualResults = latestFirst.map((b) {
+            return {
+              ...tpl,
+              'title': b['title'].toString(),
+              'class': resolvedClass,
+              'year': b['year'].toString(),
+              'name': resolvedName,
+              'roll': resolvedRoll,
+              'grade': b['grade'].toString(),
+              'percentage': _fmtCompactPct(b['pct'] as double),
+              'prevPercentage': b['prevPct'] != null
+                  ? _fmtCompactPct(b['prevPct'] as double)
+                  : null,
+              'prevExam': (b['prevExam'] ?? '').toString(),
+              'delta': b['delta'],
+            };
+          }).toList();
+        } else {
+          _liveExamBuckets = const [];
+          _annualResults = const [];
+          _subjectMarks = const [];
+          _termOptions = boot.examTerms.isNotEmpty
+              ? boot.examTerms
+                  .map((t) => '${t['name'] ?? 'Term'} (${t['academicYear'] ?? '2026-2027'})')
+                  .toList()
+              : const [];
+          _selectedTerm = _termOptions.isNotEmpty ? _termOptions.first : 'No Exams';
         }
       });
     } catch (_) {
       // Keep mock fallback on error.
     }
+  }
+
+  void _applyExamBucket(Map<String, dynamic> bucket, [AppState? state]) {
+    _selectedTerm = bucket['label'].toString();
+    _subjectMarks = List<Map<String, dynamic>>.from(bucket['subjects'] as List);
+    _totalMarksText = '${bucket['totalMax']}';
+    _scoredMarksText = '${bucket['totalScored']}';
+    final pct = (bucket['pct'] as double);
+    _percentageText = '${pct.toStringAsFixed(1)}%';
+    _overallGrade = bucket['grade'].toString();
+    _prevExamName = (bucket['prevExam'] ?? '').toString();
+    final prevPct = bucket['prevPct'] as double?;
+    _prevPercentageText = prevPct != null ? '${prevPct.toStringAsFixed(1)}%' : 'First Exam';
+    _overallDelta = bucket['delta'] as double?;
   }
 
   void _showTermSelector() {
@@ -322,7 +489,15 @@ class _ExamResultsScreenState extends State<ExamResultsScreen> {
                           color: Color(0xFF1D4ED8))
                       : null,
                   onTap: () {
-                    setState(() => _selectedTerm = term);
+                    setState(() {
+                      _selectedTerm = term;
+                      final match = _liveExamBuckets
+                          .cast<Map<String, dynamic>?>()
+                          .firstWhere((b) => b?['label'] == term, orElse: () => null);
+                      if (match != null) {
+                        _applyExamBucket(match, widget.state);
+                      }
+                    });
                     Navigator.pop(ctx);
                   },
                 ),
@@ -335,11 +510,13 @@ class _ExamResultsScreenState extends State<ExamResultsScreen> {
   }
 
   void _downloadResult() {
+    if (_annualResults.isEmpty) return;
+    final idx = _selectedStudentIndex.clamp(0, _annualResults.length - 1);
     HapticFeedback.mediumImpact();
     ScaffoldMessenger.of(context).showSnackBar(
       SnackBar(
         content: Text(
-          'Mark sheet for ${_annualResults[_selectedStudentIndex]['name']} downloaded successfully!',
+          'Mark sheet for ${_annualResults[idx]['name']} downloaded successfully!',
         ),
         behavior: SnackBarBehavior.floating,
         backgroundColor: const Color(0xFF16A34A),
@@ -1010,6 +1187,74 @@ class _ExamResultsScreenState extends State<ExamResultsScreen> {
     );
   }
 
+  Widget _buildLockedOrEmptyReportCard({required bool locked}) {
+    return Container(
+      padding: EdgeInsets.all(22.w),
+      decoration: BoxDecoration(
+        color: Colors.white,
+        borderRadius: BorderRadius.circular(22.r),
+        border: Border.all(
+          color: locked ? const Color(0xFFFDE68A) : const Color(0xFFE2E8F0),
+        ),
+        boxShadow: const [
+          BoxShadow(color: Colors.black12, blurRadius: 8, offset: Offset(0, 2)),
+        ],
+      ),
+      child: Column(
+        children: [
+          Container(
+            width: 58.w,
+            height: 58.w,
+            decoration: BoxDecoration(
+              color: locked ? const Color(0xFFFEF3C7) : const Color(0xFFEFF6FF),
+              shape: BoxShape.circle,
+            ),
+            child: Icon(
+              locked ? Icons.lock_clock_rounded : Icons.assignment_outlined,
+              color: locked ? const Color(0xFFD97706) : const Color(0xFF1D4ED8),
+              size: 30.sp,
+            ),
+          ),
+          SizedBox(height: 14.h),
+          Text(
+            locked ? 'Report Cards Not Published Yet' : 'No Report Cards Available Yet',
+            textAlign: TextAlign.center,
+            style: GoogleFonts.inter(
+              fontSize: 16.sp,
+              fontWeight: FontWeight.w800,
+              color: const Color(0xFF0F172A),
+            ),
+          ),
+          SizedBox(height: 6.h),
+          Text(
+            locked
+                ? 'Report cards are currently hidden. Parents and students can view marks only after Admin enables and publishes them.'
+                : 'Report cards are enabled, and evaluated exam marks will appear here once entered.',
+            textAlign: TextAlign.center,
+            style: GoogleFonts.inter(
+              fontSize: 12.5.sp,
+              color: const Color(0xFF64748B),
+              height: 1.45,
+            ),
+          ),
+          SizedBox(height: 16.h),
+          OutlinedButton.icon(
+            onPressed: _loadLiveResults,
+            icon: Icon(Icons.refresh_rounded, size: 16.sp, color: const Color(0xFF1D4ED8)),
+            label: Text(
+              'Check Again',
+              style: GoogleFonts.inter(
+                fontSize: 12.5.sp,
+                fontWeight: FontWeight.w700,
+                color: const Color(0xFF1D4ED8),
+              ),
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+
   // -------------------------------------------------------------
   // SCREEN 1: ANNUAL RESULT VIEW (Mockup 1)
   // -------------------------------------------------------------
@@ -1022,15 +1267,20 @@ class _ExamResultsScreenState extends State<ExamResultsScreen> {
 
         SizedBox(height: 16.h),
 
-        // List of 5 Annual Examination Cards
-        ..._annualResults.asMap().entries.map((entry) {
-          final index = entry.key;
-          final item = entry.value;
-          return Padding(
-            padding: EdgeInsets.only(bottom: 12.h),
-            child: _buildAnnualExamCard(item, index),
-          );
-        }),
+        if (_isLockedByAdmin)
+          _buildLockedOrEmptyReportCard(locked: true)
+        else if (_annualResults.isEmpty)
+          _buildLockedOrEmptyReportCard(locked: false)
+        else
+          // List of Annual Examination Cards
+          ..._annualResults.asMap().entries.map((entry) {
+            final index = entry.key;
+            final item = entry.value;
+            return Padding(
+              padding: EdgeInsets.only(bottom: 12.h),
+              child: _buildAnnualExamCard(item, index),
+            );
+          }),
       ],
     );
   }
@@ -1063,8 +1313,8 @@ class _ExamResultsScreenState extends State<ExamResultsScreen> {
           children: [
             // Student Avatar
             Container(
-              width: 46.w,
-              height: 46.w,
+              width: 44.w,
+              height: 44.w,
               decoration: BoxDecoration(
                 color: item['avatarBg'] as Color,
                 shape: BoxShape.circle,
@@ -1081,14 +1331,14 @@ class _ExamResultsScreenState extends State<ExamResultsScreen> {
                 child: Icon(
                   item['avatarIcon'] as IconData,
                   color: item['avatarColor'] as Color,
-                  size: 28.sp,
+                  size: 26.sp,
                 ),
               ),
             ),
 
-            SizedBox(width: 12.w),
+            SizedBox(width: 10.w),
 
-            // Examination Info
+            // Examination Info + Grade/Pass chips on second line if compact
             Expanded(
               child: Column(
                 crossAxisAlignment: CrossAxisAlignment.start,
@@ -1098,7 +1348,7 @@ class _ExamResultsScreenState extends State<ExamResultsScreen> {
                     maxLines: 1,
                     overflow: TextOverflow.ellipsis,
                     style: GoogleFonts.inter(
-                      fontSize: 14.5.sp,
+                      fontSize: 14.sp,
                       fontWeight: FontWeight.w800,
                       color: const Color(0xFF0F172A),
                     ),
@@ -1106,90 +1356,102 @@ class _ExamResultsScreenState extends State<ExamResultsScreen> {
                   SizedBox(height: 3.h),
                   Text(
                     '${item['class']}  •  ${item['year']}',
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
                     style: GoogleFonts.inter(
-                      fontSize: 11.5.sp,
+                      fontSize: 11.sp,
                       fontWeight: FontWeight.w500,
                       color: const Color(0xFF64748B),
                     ),
                   ),
-                ],
-              ),
-            ),
-
-            // Pass Badge
-            Container(
-              padding: EdgeInsets.symmetric(horizontal: 8.w, vertical: 4.h),
-              decoration: BoxDecoration(
-                color: const Color(0xFFDCFCE7),
-                borderRadius: BorderRadius.circular(12.r),
-              ),
-              child: Row(
-                mainAxisSize: MainAxisSize.min,
-                children: [
-                  Icon(Icons.emoji_events_rounded,
-                      color: const Color(0xFF16A34A), size: 13.sp),
-                  SizedBox(width: 4.w),
-                  Text(
-                    'Pass',
-                    style: GoogleFonts.inter(
-                      fontSize: 11.sp,
-                      fontWeight: FontWeight.w800,
-                      color: const Color(0xFF16A34A),
-                    ),
+                  SizedBox(height: 5.h),
+                  Wrap(
+                    spacing: 6.w,
+                    runSpacing: 4.h,
+                    crossAxisAlignment: WrapCrossAlignment.center,
+                    children: [
+                      Container(
+                        padding: EdgeInsets.symmetric(horizontal: 7.w, vertical: 2.5.h),
+                        decoration: BoxDecoration(
+                          color: const Color(0xFFDCFCE7),
+                          borderRadius: BorderRadius.circular(10.r),
+                        ),
+                        child: Row(
+                          mainAxisSize: MainAxisSize.min,
+                          children: [
+                            Icon(Icons.emoji_events_rounded,
+                                color: const Color(0xFF16A34A), size: 12.sp),
+                            SizedBox(width: 3.w),
+                            Text(
+                              'Pass',
+                              style: GoogleFonts.inter(
+                                fontSize: 10.5.sp,
+                                fontWeight: FontWeight.w800,
+                                color: const Color(0xFF16A34A),
+                              ),
+                            ),
+                          ],
+                        ),
+                      ),
+                      Container(
+                        padding: EdgeInsets.symmetric(horizontal: 7.w, vertical: 2.h),
+                        decoration: BoxDecoration(
+                          color: item['gradeBg'] as Color,
+                          borderRadius: BorderRadius.circular(6.r),
+                        ),
+                        child: Text(
+                          'Grade ${item['grade']}',
+                          style: GoogleFonts.inter(
+                            fontSize: 10.5.sp,
+                            fontWeight: FontWeight.w800,
+                            color: item['gradeColor'] as Color,
+                          ),
+                        ),
+                      ),
+                    ],
                   ),
                 ],
               ),
             ),
 
-            SizedBox(width: 10.w),
+            SizedBox(width: 8.w),
 
-            // Grade Badge Column
+            // Percentage & Previous Exam Comparison
             Column(
+              crossAxisAlignment: CrossAxisAlignment.end,
               children: [
                 Text(
-                  'Grade',
+                  item['percentage'] as String,
                   style: GoogleFonts.inter(
-                    fontSize: 9.sp,
-                    fontWeight: FontWeight.w600,
-                    color: const Color(0xFF64748B),
+                    fontSize: 15.sp,
+                    fontWeight: FontWeight.w900,
+                    color: const Color(0xFF0F172A),
                   ),
                 ),
-                SizedBox(height: 2.h),
-                Container(
-                  padding:
-                      EdgeInsets.symmetric(horizontal: 8.w, vertical: 2.h),
-                  decoration: BoxDecoration(
-                    color: item['gradeBg'] as Color,
-                    borderRadius: BorderRadius.circular(6.r),
-                  ),
-                  child: Text(
-                    item['grade'] as String,
-                    style: GoogleFonts.inter(
-                      fontSize: 13.sp,
-                      fontWeight: FontWeight.w900,
-                      color: item['gradeColor'] as Color,
-                    ),
-                  ),
-                ),
+                if (item['prevPercentage'] != null) ...[
+                  SizedBox(height: 2.h),
+                  Builder(builder: (_) {
+                    final d = item['delta'] as double?;
+                    final color = d == null || d >= 0
+                        ? const Color(0xFF15803D)
+                        : const Color(0xFFB91C1C);
+                    return Text(
+                      'Prev ${item['prevPercentage']}${d != null ? ' (${d >= 0 ? '+' : ''}${d.toStringAsFixed(1)}%)' : ''}',
+                      style: GoogleFonts.inter(
+                        fontSize: 9.5.sp,
+                        fontWeight: FontWeight.w700,
+                        color: color,
+                      ),
+                    );
+                  }),
+                ],
               ],
-            ),
-
-            SizedBox(width: 10.w),
-
-            // Percentage
-            Text(
-              item['percentage'] as String,
-              style: GoogleFonts.inter(
-                fontSize: 15.sp,
-                fontWeight: FontWeight.w900,
-                color: const Color(0xFF0F172A),
-              ),
             ),
 
             SizedBox(width: 4.w),
 
             Icon(Icons.chevron_right_rounded,
-                color: const Color(0xFF94A3B8), size: 22.sp),
+                color: const Color(0xFF94A3B8), size: 20.sp),
           ],
         ),
       ),
@@ -1200,7 +1462,18 @@ class _ExamResultsScreenState extends State<ExamResultsScreen> {
   // SCREEN 2: TERM RESULT VIEW (Mockup 2)
   // -------------------------------------------------------------
   Widget _buildTermResultView() {
-    final currentStudent = _annualResults[_selectedStudentIndex];
+    if (_isLockedByAdmin || _annualResults.isEmpty) {
+      return ListView(
+        padding: EdgeInsets.fromLTRB(16.w, 14.h, 16.w, 24.h),
+        children: [
+          _buildTabSelector(),
+          SizedBox(height: 16.h),
+          _buildLockedOrEmptyReportCard(locked: _isLockedByAdmin),
+        ],
+      );
+    }
+    final safeIdx = _selectedStudentIndex.clamp(0, _annualResults.length - 1);
+    final currentStudent = _annualResults[safeIdx];
 
     return ListView(
       padding: EdgeInsets.fromLTRB(16.w, 14.h, 16.w, 24.h),
@@ -1357,7 +1630,79 @@ class _ExamResultsScreenState extends State<ExamResultsScreen> {
           ),
         ),
 
-        SizedBox(height: 14.h),
+        SizedBox(height: 12.h),
+
+        // Previous Exam Comparison Strip
+        Container(
+          padding: EdgeInsets.symmetric(horizontal: 14.w, vertical: 10.h),
+          decoration: BoxDecoration(
+            color: Colors.white,
+            borderRadius: BorderRadius.circular(14.r),
+            border: Border.all(color: const Color(0xFFE2E8F0)),
+          ),
+          child: Row(
+            children: [
+              Container(
+                padding: EdgeInsets.all(6.w),
+                decoration: BoxDecoration(
+                  color: const Color(0xFFEFF6FF),
+                  borderRadius: BorderRadius.circular(8.r),
+                ),
+                child: Icon(Icons.compare_arrows_rounded, color: const Color(0xFF1D4ED8), size: 17.sp),
+              ),
+              SizedBox(width: 10.w),
+              Expanded(
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Text(
+                      'Previous Exam Comparison',
+                      style: GoogleFonts.inter(
+                        fontSize: 11.sp,
+                        fontWeight: FontWeight.w800,
+                        color: const Color(0xFF0F172A),
+                      ),
+                    ),
+                    Text(
+                      _prevExamName.isNotEmpty
+                          ? 'Prev ($_prevExamName): $_prevPercentageText'
+                          : 'Previous Exam: $_prevPercentageText',
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                      style: GoogleFonts.inter(
+                        fontSize: 10.5.sp,
+                        color: const Color(0xFF64748B),
+                        fontWeight: FontWeight.w600,
+                      ),
+                    ),
+                  ],
+                ),
+              ),
+              if (_overallDelta != null)
+                Container(
+                  padding: EdgeInsets.symmetric(horizontal: 8.w, vertical: 4.h),
+                  decoration: BoxDecoration(
+                    color: _overallDelta! >= 0
+                        ? const Color(0xFFDCFCE7)
+                        : const Color(0xFFFEE2E2),
+                    borderRadius: BorderRadius.circular(8.r),
+                  ),
+                  child: Text(
+                    '${_overallDelta! >= 0 ? '+' : ''}${_overallDelta!.toStringAsFixed(1)}%',
+                    style: GoogleFonts.inter(
+                      fontSize: 11.5.sp,
+                      fontWeight: FontWeight.w900,
+                      color: _overallDelta! >= 0
+                          ? const Color(0xFF15803D)
+                          : const Color(0xFFB91C1C),
+                    ),
+                  ),
+                ),
+            ],
+          ),
+        ),
+
+        SizedBox(height: 12.h),
 
         // Marks Breakdown Table Card
         Container(
@@ -1397,9 +1742,9 @@ class _ExamResultsScreenState extends State<ExamResultsScreen> {
                       ),
                     ),
                     Expanded(
-                      flex: 2,
+                      flex: 3,
                       child: Text(
-                        'Max Marks',
+                        'Score / %',
                         textAlign: TextAlign.center,
                         style: GoogleFonts.inter(
                           fontSize: 11.5.sp,
@@ -1411,7 +1756,7 @@ class _ExamResultsScreenState extends State<ExamResultsScreen> {
                     Expanded(
                       flex: 3,
                       child: Text(
-                        'Marks Scored',
+                        'Prev Exam',
                         textAlign: TextAlign.center,
                         style: GoogleFonts.inter(
                           fontSize: 11.5.sp,
@@ -1441,6 +1786,12 @@ class _ExamResultsScreenState extends State<ExamResultsScreen> {
                 final idx = entry.key;
                 final sub = entry.value;
                 final bool isLast = idx == _subjectMarks.length - 1;
+                final int maxM = (sub['maxMarks'] as num?)?.toInt() ?? 100;
+                final int scored = (sub['scored'] as num?)?.toInt() ?? 0;
+                final double pct = (sub['pct'] as num?)?.toDouble() ??
+                    (maxM > 0 ? (scored * 100 / maxM) : 0.0);
+                final double? prevPct = (sub['prevPct'] as num?)?.toDouble();
+                final double? delta = (sub['delta'] as num?)?.toDouble();
 
                 return Container(
                   padding:
@@ -1479,32 +1830,70 @@ class _ExamResultsScreenState extends State<ExamResultsScreen> {
                         ),
                       ),
 
-                      // Max Marks
+                      // Score & Percentage
                       Expanded(
-                        flex: 2,
-                        child: Text(
-                          '${sub['maxMarks']}',
-                          textAlign: TextAlign.center,
-                          style: GoogleFonts.inter(
-                            fontSize: 13.sp,
-                            fontWeight: FontWeight.w600,
-                            color: const Color(0xFF475569),
-                          ),
+                        flex: 3,
+                        child: Column(
+                          children: [
+                            Text(
+                              '${pct.toStringAsFixed(1)}%',
+                              textAlign: TextAlign.center,
+                              style: GoogleFonts.inter(
+                                fontSize: 13.sp,
+                                fontWeight: FontWeight.w900,
+                                color: const Color(0xFF1D4ED8),
+                              ),
+                            ),
+                            Text(
+                              '$scored/$maxM',
+                              textAlign: TextAlign.center,
+                              style: GoogleFonts.inter(
+                                fontSize: 10.sp,
+                                fontWeight: FontWeight.w600,
+                                color: const Color(0xFF64748B),
+                              ),
+                            ),
+                          ],
                         ),
                       ),
 
-                      // Marks Scored
+                      // Previous Exam % + Delta
                       Expanded(
                         flex: 3,
-                        child: Text(
-                          '${sub['scored']}',
-                          textAlign: TextAlign.center,
-                          style: GoogleFonts.inter(
-                            fontSize: 14.sp,
-                            fontWeight: FontWeight.w900,
-                            color: const Color(0xFF1D4ED8),
-                          ),
-                        ),
+                        child: prevPct != null
+                            ? Column(
+                                children: [
+                                  Text(
+                                    '${prevPct.toStringAsFixed(1)}%',
+                                    textAlign: TextAlign.center,
+                                    style: GoogleFonts.inter(
+                                      fontSize: 11.5.sp,
+                                      fontWeight: FontWeight.w700,
+                                      color: const Color(0xFF334155),
+                                    ),
+                                  ),
+                                  if (delta != null)
+                                    Text(
+                                      '${delta >= 0 ? '+' : ''}${delta.toStringAsFixed(1)}%',
+                                      textAlign: TextAlign.center,
+                                      style: GoogleFonts.inter(
+                                        fontSize: 10.sp,
+                                        fontWeight: FontWeight.w800,
+                                        color: delta >= 0
+                                            ? const Color(0xFF16A34A)
+                                            : const Color(0xFFDC2626),
+                                      ),
+                                    ),
+                                ],
+                              )
+                            : Text(
+                                '-',
+                                textAlign: TextAlign.center,
+                                style: GoogleFonts.inter(
+                                  fontSize: 11.sp,
+                                  color: const Color(0xFF94A3B8),
+                                ),
+                              ),
                       ),
 
                       // Grade

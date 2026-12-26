@@ -1,5 +1,7 @@
 import { useState } from 'react'
 import { useOutletContext } from 'react-router-dom'
+import { AttendanceApprovalsPanel } from '../../components/AttendanceApprovalsPanel'
+import { ToastHost, useToast } from './academic/AcademicUI'
 import {
   Calendar,
   Check,
@@ -14,6 +16,9 @@ import { adminBranches, classDistribution, liveStats } from '../../data/adminDat
 
 export function AdminAttendance() {
   const outletCtx = useOutletContext() || {}
+  const currentUser = outletCtx.currentUser || null
+  const canApprove = !currentUser || currentUser.role === 'super_admin' || currentUser.role === 'admin'
+  const { toast, notify, clearToast } = useToast()
   const selectedBranch = outletCtx.selectedBranch || 'all'
   const setSelectedBranch = outletCtx.setSelectedBranch || (() => {})
   const currentBranch =
@@ -43,6 +48,14 @@ export function AdminAttendance() {
 
   return (
     <div className="space-y-6 max-w-7xl mx-auto">
+      <ToastHost toast={toast} onClose={clearToast} />
+      <AttendanceApprovalsPanel
+        attType="student"
+        date={attendanceDate}
+        branchId={selectedBranch}
+        canApprove={canApprove}
+        onNotify={notify}
+      />
       {/* Branch Context Indicator */}
       <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3 rounded-2xl bg-white border border-slate-200 p-4 shadow-xs">
         <div className="flex items-center gap-3">

@@ -126,6 +126,13 @@ List<Widget> buildCampusOperationsDrawerItems(AppState state) {
     ),
     PortalDrawerItem(
       state: state,
+      icon: Icons.event_note_rounded,
+      title: 'Leave Requests',
+      screen: 'leave-requests',
+      matchScreens: const ['leave-requests', 'leave'],
+    ),
+    PortalDrawerItem(
+      state: state,
       icon: Icons.qr_code_scanner_rounded,
       title: 'Qr Code Attendance',
       screen: 'qr-attendance',

@@ -2,6 +2,10 @@ import { db } from '../db.js'
 import { ROLES } from '../auth/roles.js'
 import { defaultGradeRanges } from '../../seed-data/examData.js'
 import { loadAcademicCatalog, parseAdmissionData } from '../utils/helpers.js'
+import {
+  isExamReportCardVisibleToParents,
+  normalizeReportCardConfig,
+} from '../utils/reportCardVisibility.js'
 
 const DUPLICATE_MARKS_MESSAGE = 'Marks already entered for this student, exam and subject.'
 
@@ -41,6 +45,142 @@ function normalizeMarkRow(row) {
   }
 }
 
+export function enrichExamMarksWithComparison(markRows = [], examSetups = [], examTerms = []) {
+  const setupById = new Map((Array.isArray(examSetups) ? examSetups : []).map((ex) => [String(ex?.id || ''), ex]))
+  const termById = new Map((Array.isArray(examTerms) ? examTerms : []).map((t) => [String(t?.id || ''), t]))
+
+  const base = markRows.map((raw, idx) => {
+    const m = raw.examId !== undefined ? raw : normalizeMarkRow(raw)
+    const setup = setupById.get(String(m.examId))
+    const term = setup?.examTermId ? termById.get(String(setup.examTermId)) : null
+    const cleanSubj = String(m.subject || m.subjectName || '').trim().toLowerCase()
+    const subjCfg = Array.isArray(setup?.subjects)
+      ? setup.subjects.find((s) => String(s?.subject || '').trim().toLowerCase() === cleanSubj)
+      : null
+    const rawMax = subjCfg?.maxMarks ?? setup?.maxMarks ?? setup?.totalMarks ?? 100
+    const maxMarks = Number(rawMax) > 0 ? Number(rawMax) : 100
+    const passMarks = subjCfg?.passMarks != null && subjCfg.passMarks !== '' ? Number(subjCfg.passMarks) : null
+    const obtainedMarks = Number(m.obtainedMarks || 0)
+    const percentage = Number(((obtainedMarks / maxMarks) * 100).toFixed(1))
+    const effectiveDate = String(m.examDate || setup?.startDate || '').trim()
+
+    return {
+      ...m,
+      examName: String(setup?.examName || setup?.name || m.examId),
+      examTermId: String(setup?.examTermId || ''),
+      examTermName: String(term?.name || ''),
+      academicYear: String(setup?.academicYear || term?.academicYear || ''),
+      maxMarks,
+      passMarks,
+      percentage,
+      effectiveDate,
+      _seq: idx,
+    }
+  })
+
+  // Group by (studentId, subjectKey) chronologically to link each entry to its previous exam
+  const byStuSubj = new Map()
+  for (const item of base) {
+    const key = `${item.studentId}|${String(item.subject || '').trim().toLowerCase()}`
+    const list = byStuSubj.get(key) || []
+    list.push(item)
+    byStuSubj.set(key, list)
+  }
+
+  for (const list of byStuSubj.values()) {
+    list.sort((a, b) => {
+      const cmp = (a.effectiveDate || '0000-00-00').localeCompare(b.effectiveDate || '0000-00-00')
+      return cmp !== 0 ? cmp : a._seq - b._seq
+    })
+    for (let i = 0; i < list.length; i++) {
+      const curr = list[i]
+      if (i > 0) {
+        const prev = list[i - 1]
+        curr.previousExamId = prev.examId
+        curr.previousExamName = prev.examName
+        curr.previousExamDate = prev.effectiveDate || prev.examDate || ''
+        curr.previousObtainedMarks = prev.obtainedMarks
+        curr.previousMaxMarks = prev.maxMarks
+        curr.previousPercentage = prev.percentage
+        curr.percentageDelta = Number((curr.percentage - prev.percentage).toFixed(1))
+      } else {
+        curr.previousExamId = null
+        curr.previousExamName = ''
+        curr.previousExamDate = ''
+        curr.previousObtainedMarks = null
+        curr.previousMaxMarks = null
+        curr.previousPercentage = null
+        curr.percentageDelta = null
+      }
+    }
+  }
+
+  // Build per-(studentId, examId) overall exam summary with previous-exam comparison
+  const byStudentExam = new Map()
+  for (const item of base) {
+    const key = `${item.studentId}|${item.examId}`
+    let g = byStudentExam.get(key)
+    if (!g) {
+      g = {
+        studentId: item.studentId,
+        examId: item.examId,
+        examName: item.examName,
+        examTermId: item.examTermId,
+        examTermName: item.examTermName,
+        academicYear: item.academicYear,
+        examDate: item.effectiveDate || item.examDate || '',
+        totalObtained: 0,
+        totalMax: 0,
+        subjectCount: 0,
+        _seq: item._seq,
+      }
+      byStudentExam.set(key, g)
+    }
+    g.totalObtained += item.obtainedMarks
+    g.totalMax += item.maxMarks
+    g.subjectCount += 1
+    if (item.effectiveDate && (!g.examDate || item.effectiveDate < g.examDate)) {
+      g.examDate = item.effectiveDate
+    }
+  }
+
+  const summariesByStudent = new Map()
+  for (const g of byStudentExam.values()) {
+    g.percentage = g.totalMax > 0 ? Number(((g.totalObtained / g.totalMax) * 100).toFixed(1)) : 0
+    const list = summariesByStudent.get(g.studentId) || []
+    list.push(g)
+    summariesByStudent.set(g.studentId, list)
+  }
+
+  const examSummaries = []
+  for (const list of summariesByStudent.values()) {
+    list.sort((a, b) => {
+      const cmp = (a.examDate || '0000-00-00').localeCompare(b.examDate || '0000-00-00')
+      return cmp !== 0 ? cmp : a._seq - b._seq
+    })
+    for (let i = 0; i < list.length; i++) {
+      const curr = list[i]
+      if (i > 0) {
+        const prev = list[i - 1]
+        curr.previousExamId = prev.examId
+        curr.previousExamName = prev.examName
+        curr.previousPercentage = prev.percentage
+        curr.percentageDelta = Number((curr.percentage - prev.percentage).toFixed(1))
+      } else {
+        curr.previousExamId = null
+        curr.previousExamName = ''
+        curr.previousPercentage = null
+        curr.percentageDelta = null
+      }
+      delete curr._seq
+      examSummaries.push(curr)
+    }
+  }
+
+  const marks = base.map(({ _seq, ...rest }) => rest)
+  return { marks, examSummaries }
+}
+
 function isValidIsoDate(value) {
   return typeof value === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(value.trim())
 }
@@ -61,7 +201,7 @@ async function getExamSubjectBounds(executor, examId, subjectName) {
   return { examSetup, maxMarks }
 }
 
-export async function examBootstrap(_req, res) {
+export async function examBootstrap(req, res) {
   const [[rows], [markRows], catalog] = await Promise.all([
     db.query('SELECT collection_key, record_data FROM exam_collections'),
     db.query(
@@ -70,6 +210,43 @@ export async function examBootstrap(_req, res) {
     loadAcademicCatalog(),
   ])
   const stored = Object.fromEntries(rows.map((row) => [row.collection_key, parseAdmissionData(row.record_data)]))
+
+  const examTerms = Array.isArray(stored.examTerms) ? stored.examTerms : EXAM_DEFAULTS.examTerms
+  const rawExamSetups = Array.isArray(stored.examSetups) ? stored.examSetups : EXAM_DEFAULTS.examSetups
+  const reportCardConfig = normalizeReportCardConfig(stored.reportCardPublishConfig)
+
+  const examSetups = rawExamSetups.map((ex) => {
+    const id = String(ex?.id || '').trim()
+    const examMarkedPublished =
+      reportCardConfig.mode === 'all'
+        ? ex?.reportCardPublished !== false
+        : ex?.reportCardPublished === true || reportCardConfig.publishedExamIds.includes(id)
+    return {
+      ...ex,
+      reportCardPublished: examMarkedPublished,
+    }
+  })
+
+  const isStudentViewer = req.user?.role === ROLES.STUDENT
+  const visibleMarkRows = isStudentViewer
+    ? markRows.filter((row) => isExamReportCardVisibleToParents(row.exam_id, reportCardConfig, examSetups))
+    : markRows
+
+  const { marks: marksEntries, examSummaries } = enrichExamMarksWithComparison(
+    visibleMarkRows.map(normalizeMarkRow),
+    examSetups,
+    examTerms,
+  )
+
+  const anyExamPublished =
+    reportCardConfig.enabled &&
+    (reportCardConfig.mode === 'all'
+      ? examSetups.length === 0 || examSetups.some((ex) => ex.reportCardPublished !== false)
+      : examSetups.some((ex) => ex.reportCardPublished === true) || reportCardConfig.publishedExamIds.length > 0)
+
+  const reportCardPublished = isStudentViewer
+    ? reportCardConfig.enabled && (markRows.length > 0 ? visibleMarkRows.length > 0 : anyExamPublished)
+    : anyExamPublished
 
   return res.json({
     branches: catalog.branches,
@@ -80,15 +257,109 @@ export async function examBootstrap(_req, res) {
     sectionsByBranchClass: catalog.sectionsByBranchClass,
     academicYears: catalog.academicYears,
     subjectsMaster: catalog.subjects,
-    examTerms: Array.isArray(stored.examTerms) ? stored.examTerms : EXAM_DEFAULTS.examTerms,
+    examTerms,
     examHalls: Array.isArray(stored.examHalls) ? stored.examHalls : EXAM_DEFAULTS.examHalls,
-    examSetups: Array.isArray(stored.examSetups) ? stored.examSetups : EXAM_DEFAULTS.examSetups,
+    examSetups,
     distributions: Array.isArray(stored.distributions) ? stored.distributions : EXAM_DEFAULTS.distributions,
     schedules: Array.isArray(stored.schedules) ? stored.schedules : EXAM_DEFAULTS.schedules,
-    marksEntries: markRows.map(normalizeMarkRow),
+    marksEntries,
+    examSummaries,
     gradeRanges: Array.isArray(stored.gradeRanges) ? stored.gradeRanges : EXAM_DEFAULTS.gradeRanges,
     students: catalog.students,
+    reportCardConfig,
+    reportCardPublished,
+    unpublishedExamCount: examSetups.filter((ex) => !isExamReportCardVisibleToParents(ex.id, reportCardConfig, examSetups)).length,
   })
+}
+
+export async function publishReportCards(req, res) {
+  const body = req.body || {}
+  const connection = await db.getConnection()
+  try {
+    await connection.beginTransaction()
+    const [rows] = await connection.execute(
+      "SELECT collection_key, record_data FROM exam_collections WHERE collection_key IN ('examSetups', 'reportCardPublishConfig')",
+    )
+    const stored = Object.fromEntries(rows.map((r) => [r.collection_key, parseAdmissionData(r.record_data)]))
+    const currentSetups = Array.isArray(stored.examSetups) ? stored.examSetups : []
+    const nextConfig = normalizeReportCardConfig(stored.reportCardPublishConfig)
+    let nextSetups = currentSetups.map((ex) => ({ ...ex }))
+
+    if (Array.isArray(body.publishedExamIds)) {
+      const idSet = new Set(body.publishedExamIds.map((id) => String(id || '').trim()).filter(Boolean))
+      nextConfig.publishedExamIds = [...idSet]
+      nextConfig.mode = body.mode === 'all' ? 'all' : 'selected'
+      nextSetups = nextSetups.map((ex) => ({
+        ...ex,
+        reportCardPublished: idSet.has(String(ex.id || '').trim()),
+      }))
+    }
+
+    if (typeof body.examId === 'string' && body.examId.trim()) {
+      const targetId = body.examId.trim()
+      const shouldPublish = body.examPublished !== false
+      const idSet = new Set(nextConfig.publishedExamIds)
+      if (shouldPublish) {
+        idSet.add(targetId)
+        if (!nextConfig.enabled) {
+          nextConfig.enabled = true
+          nextConfig.mode = 'selected'
+        }
+      } else {
+        idSet.delete(targetId)
+      }
+      nextConfig.publishedExamIds = [...idSet]
+      nextSetups = nextSetups.map((ex) =>
+        String(ex.id || '').trim() === targetId ? { ...ex, reportCardPublished: shouldPublish } : ex,
+      )
+    }
+
+    if (typeof body.enabled === 'boolean') {
+      nextConfig.enabled = body.enabled
+      if (body.mode === 'all' || body.mode === 'selected') {
+        nextConfig.mode = body.mode
+      } else if (body.enabled && !body.examId && !Array.isArray(body.publishedExamIds)) {
+        nextConfig.mode = 'all'
+      }
+      if (body.enabled && nextConfig.mode === 'all') {
+        nextSetups = nextSetups.map((ex) => ({
+          ...ex,
+          reportCardPublished: ex.reportCardPublished === false ? false : true,
+        }))
+        nextConfig.publishedExamIds = nextSetups
+          .filter((ex) => ex.reportCardPublished !== false)
+          .map((ex) => String(ex.id || '').trim())
+          .filter(Boolean)
+      }
+    }
+
+    nextConfig.updatedAt = new Date().toISOString()
+    nextConfig.updatedBy = String(req.user?.email || req.user?.displayName || 'Admin')
+
+    await connection.execute(
+      'INSERT INTO exam_collections (collection_key, record_data) VALUES (?, ?) ON DUPLICATE KEY UPDATE record_data = VALUES(record_data)',
+      ['reportCardPublishConfig', JSON.stringify(nextConfig)],
+    )
+    await connection.execute(
+      'INSERT INTO exam_collections (collection_key, record_data) VALUES (?, ?) ON DUPLICATE KEY UPDATE record_data = VALUES(record_data)',
+      ['examSetups', JSON.stringify(nextSetups)],
+    )
+    await connection.commit()
+
+    return res.json({
+      reportCardConfig: nextConfig,
+      reportCardPublished: nextConfig.enabled,
+      examSetups: nextSetups,
+      message: nextConfig.enabled
+        ? 'Report cards are now published and visible to parents & students.'
+        : 'Report cards are hidden from parents & students.',
+    })
+  } catch (error) {
+    await connection.rollback()
+    throw error
+  } finally {
+    connection.release()
+  }
 }
 
 export async function saveExamState(req, res) {

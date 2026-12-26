@@ -43,6 +43,13 @@ class TeacherDrawer extends StatelessWidget {
         ),
         PortalDrawerItem(
           state: state,
+          icon: Icons.event_note_rounded,
+          title: 'Leave Requests',
+          screen: 'leave-requests',
+          matchScreens: const ['leave-requests', 'leave'],
+        ),
+        PortalDrawerItem(
+          state: state,
           icon: Icons.book_outlined,
           title: 'Homework',
           screen: 'homework-mgmt',

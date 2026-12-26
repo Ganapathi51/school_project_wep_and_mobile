@@ -14,6 +14,7 @@ import {
   X,
 } from 'lucide-react'
 import { adminBranches, recentFeeInvoices } from '../../data/adminData'
+import { DailyFeeCollectionWidget } from '../../components/DailyFeeCollectionWidget'
 
 export function AdminFees() {
   const [searchParams, setSearchParams] = useSearchParams()
@@ -150,6 +151,8 @@ export function AdminFees() {
           </button>
         </div>
       </div>
+
+      <DailyFeeCollectionWidget selectedBranch={selectedBranch} />
 
       {/* Summary KPI Cards: White Cards */}
       <div className="grid gap-4 sm:grid-cols-3">

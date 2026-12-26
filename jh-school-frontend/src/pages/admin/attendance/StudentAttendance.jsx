@@ -1,5 +1,7 @@
 import { useEffect, useMemo, useState } from 'react'
+import { useOutletContext } from 'react-router-dom'
 import { CheckCircle2, Download, QrCode, RotateCcw, Save, Search, UserCheck, Users } from 'lucide-react'
+import { AttendanceApprovalsPanel } from '../../../components/AttendanceApprovalsPanel'
 import { cn } from '../../../lib/utils'
 import { attBranches, attAcademicYears, attClasses, attSections, studentStatusOptions, getStudentAttendanceRows } from '../../../data/attendanceData'
 import { fetchAttendanceBootstrap, fetchSavedAttendance, markAttendanceByIdentifier, saveAttendanceRecords } from '../../../data/attendanceStore'
@@ -10,7 +12,11 @@ const PAGE_SIZE = 10
 const badge = { Present:'bg-success-bg text-success-dark border-success/30', Absent:'bg-error-bg text-error border-error/30', Late:'bg-warning-bg text-warning-dark border-warning/30', 'Half Day':'bg-blue-50 text-blue-700 border-blue-200', Leave:'bg-violet-50 text-violet-700 border-violet-200' }
 
 export function StudentAttendance() {
+  const outletCtx = useOutletContext() || {}
+  const currentUser = outletCtx.currentUser || null
+  const canApprove = currentUser?.role === 'super_admin' || currentUser?.role === 'admin'
   const { toast, notify, clearToast } = useToast()
+  const [approvalRefresh, setApprovalRefresh] = useState(0)
   const [catalog, setCatalog] = useState(null)
   const [filters, setFilters] = useState({ branch: 'all', academicYear: attAcademicYears[0] || '', date: new Date().toISOString().slice(0,10), className: 'All', section: 'All' })
   const [search, setSearch] = useState('')
@@ -108,14 +114,19 @@ export function StudentAttendance() {
     }
     setSaving(true)
     try {
-      await saveAttendanceRecords({
+      const res = await saveAttendanceRecords({
         type: 'student',
         date: applied.date,
         branchId: applied.branch,
         contextKey: `${applied.branch}:${applied.className}:${applied.section}`,
         rows,
       })
-      notify(`Saved attendance for ${rows.length} students (${applied.date}) to MySQL.`)
+      if (res?.requiresApproval) {
+        notify(res.message || 'Entry window closed. Submitted for Principal approval.', 'warning')
+        setApprovalRefresh((n) => n + 1)
+      } else {
+        notify(`Saved attendance for ${rows.length} students (${applied.date}) to MySQL.`)
+      }
     } catch (error) {
       notify(error.message || 'Could not save attendance.', 'error')
     } finally {
@@ -147,7 +158,11 @@ export function StudentAttendance() {
       }
       const res = await markAttendanceByIdentifier(payload)
       const rec = res?.record
-      if (rec) {
+      if (res?.requiresApproval) {
+        notify(res.message || 'Submitted for Principal approval.', 'warning')
+        setApprovalRefresh((n) => n + 1)
+        setQuickInput('')
+      } else if (rec) {
         setRows((prev) => {
           const exists = prev.some((r) => r.key === rec.key)
           if (exists) {
@@ -194,6 +209,16 @@ export function StudentAttendance() {
         )}
         <button onClick={save} disabled={saving} className="inline-flex items-center gap-2 rounded-xl bg-emerald-800 px-4 py-2 text-xs font-bold text-white hover:bg-emerald-900 disabled:opacity-60"><Save className="h-4 w-4 text-gold"/>{saving ? 'Saving...' : 'Save Attendance'}</button>
       </PageHeader>
+
+      <AttendanceApprovalsPanel
+        attType="student"
+        date={applied?.date || filters.date}
+        branchId={filters.branch}
+        canApprove={canApprove}
+        refreshTrigger={approvalRefresh}
+        onNotify={notify}
+        onApproved={() => { if (applied) apply() }}
+      />
 
       <Panel className="p-4">
         <form onSubmit={handleQuickMark} className="flex flex-wrap items-center gap-2.5">

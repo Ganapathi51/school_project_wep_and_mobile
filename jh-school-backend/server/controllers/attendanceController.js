@@ -1,5 +1,6 @@
+import crypto from 'node:crypto'
 import { db } from '../db.js'
-import { ROLES } from '../auth/roles.js'
+import { isBranchScoped, ROLES } from '../auth/roles.js'
 import {
   initialDepartments,
   initialDesignations,
@@ -18,6 +19,11 @@ import {
 } from '../../seed-data/transportData.js'
 import { defaultQrSettings } from '../../seed-data/qrAttendanceData.js'
 import { loadAcademicCatalog, parseAdmissionData, validBranchId } from '../utils/helpers.js'
+import {
+  buildAttendanceWindowsSummary,
+  canBypassAttendanceWindow,
+  evaluateAttendanceEntryWindow,
+} from '../utils/attendanceWindow.js'
 import { enrichTransportRecords, evaluateStudentTransportAccess, loadTransportFeeControlSnapshot } from '../utils/transportAccess.js'
 
 async function loadQrSettings() {
@@ -56,6 +62,7 @@ export async function attendanceBootstrap(_req, res) {
   const trMap = Object.fromEntries(trRows.map((r) => [r.collection_key, parseAdmissionData(r.record_data)]))
   const trSnapshot = await loadTransportFeeControlSnapshot(db)
   const rawTrAllocs = Array.isArray(trMap.studentAllocations) ? trMap.studentAllocations : []
+  const settings = await loadQrSettings()
 
   return res.json({
     branches: catalog.branches,
@@ -73,6 +80,8 @@ export async function attendanceBootstrap(_req, res) {
     vehicles: Array.isArray(trMap.vehicles) ? trMap.vehicles : [],
     stoppages: Array.isArray(trMap.stoppages) ? trMap.stoppages : [],
     studentAllocations: enrichTransportRecords(rawTrAllocs, trSnapshot, 'studentId'),
+    settings,
+    entryWindows: buildAttendanceWindowsSummary({ settings }),
   })
 }
 
@@ -114,6 +123,7 @@ export async function mySummary(req, res) {
       daysAbsent: 0,
       leaveDays: 0,
       percentage: 0,
+      absencePercentage: 0,
       records: [],
     })
   }
@@ -122,7 +132,7 @@ export async function mySummary(req, res) {
     "SELECT att_date, record_data FROM attendance_records WHERE att_type = 'student' ORDER BY att_date DESC",
   )
   const [qrRows] = await db.query(
-    "SELECT att_date, person_id, record_data FROM qr_attendance_records WHERE qr_type = 'student' ORDER BY att_date DESC",
+    "SELECT att_date, person_id, record_data FROM qr_attendance_records WHERE qr_type IN ('school', 'student') ORDER BY att_date DESC",
   )
 
   const byDate = new Map()
@@ -166,6 +176,9 @@ export async function mySummary(req, res) {
   const percentage = totalWorkingDays > 0
     ? Number(((daysPresent / totalWorkingDays) * 100).toFixed(1))
     : 0
+  const absencePercentage = totalWorkingDays > 0
+    ? Number(((daysAbsent / totalWorkingDays) * 100).toFixed(1))
+    : 0
 
   return res.json({
     studentId,
@@ -174,7 +187,105 @@ export async function mySummary(req, res) {
     daysAbsent,
     leaveDays,
     percentage,
+    absencePercentage,
     records,
+  })
+}
+
+export async function teacherSummary(req, res) {
+  const employeeId = req.user?.role === ROLES.TEACHER
+    ? String(req.user.employeeId || '')
+    : String(req.query.employeeId || req.user?.employeeId || '')
+  const branchScope = req.user?.branchId && req.user.branchId !== 'all'
+    ? String(req.user.branchId)
+    : (req.query.branch && req.query.branch !== 'all' ? String(req.query.branch) : 'all')
+
+  const [empAttRows, empQrRows, stuAttRows, stuQrRows] = await Promise.all([
+    db.query("SELECT att_date, record_data FROM attendance_records WHERE att_type = 'employee' ORDER BY att_date DESC"),
+    db.query("SELECT att_date, person_id, record_data FROM qr_attendance_records WHERE qr_type = 'employee' ORDER BY att_date DESC"),
+    branchScope !== 'all'
+      ? db.query("SELECT att_date, record_data FROM attendance_records WHERE att_type = 'student' AND branch_id = ? ORDER BY att_date DESC LIMIT 500", [branchScope])
+      : db.query("SELECT att_date, record_data FROM attendance_records WHERE att_type = 'student' ORDER BY att_date DESC LIMIT 500"),
+    branchScope !== 'all'
+      ? db.query("SELECT att_date, person_id, record_data FROM qr_attendance_records WHERE qr_type IN ('school', 'student') AND branch_id = ? ORDER BY att_date DESC LIMIT 500", [branchScope])
+      : db.query("SELECT att_date, person_id, record_data FROM qr_attendance_records WHERE qr_type IN ('school', 'student') ORDER BY att_date DESC LIMIT 500"),
+  ])
+
+  const staffByDate = new Map()
+  if (employeeId) {
+    for (const row of empAttRows[0]) {
+      const rec = parseAdmissionData(row.record_data)
+      if (String(rec?.personId || rec?.key || rec?.id || rec?.employeeId || '') !== employeeId) continue
+      staffByDate.set(String(row.att_date), String(rec?.status || 'Present'))
+    }
+    for (const row of empQrRows[0]) {
+      if (String(row.person_id || '') !== employeeId) continue
+      const rec = parseAdmissionData(row.record_data)
+      if (!staffByDate.has(String(row.att_date))) {
+        staffByDate.set(String(row.att_date), String(rec?.status || 'Present'))
+      }
+    }
+  }
+
+  let staffPresentDays = 0
+  let staffAbsentDays = 0
+  let staffLeaveDays = 0
+  for (const statusRaw of staffByDate.values()) {
+    const st = String(statusRaw).toLowerCase()
+    if (st === 'present' || st === 'late' || st === 'half day') staffPresentDays += 1
+    else if (st === 'leave') staffLeaveDays += 1
+    else staffAbsentDays += 1
+  }
+  const staffTotalDays = staffByDate.size
+  const staffAttendancePercentage = staffTotalDays > 0
+    ? Number(((staffPresentDays / staffTotalDays) * 100).toFixed(1))
+    : 0
+  const staffAbsencePercentage = staffTotalDays > 0
+    ? Number(((staffAbsentDays / staffTotalDays) * 100).toFixed(1))
+    : 0
+
+  let classTotalRecords = 0
+  let classPresentCount = 0
+  let classAbsentCount = 0
+  const seenClassEntries = new Set()
+  const countClassEntry = (key, statusRaw) => {
+    if (seenClassEntries.has(key)) return
+    seenClassEntries.add(key)
+    classTotalRecords += 1
+    const st = String(statusRaw || 'Present').toLowerCase()
+    if (st === 'present' || st === 'late' || st === 'half day') classPresentCount += 1
+    else if (st === 'absent') classAbsentCount += 1
+  }
+  for (const row of stuAttRows[0]) {
+    const rec = parseAdmissionData(row.record_data)
+    const pid = String(rec?.personId || rec?.key || rec?.id || Math.random())
+    countClassEntry(`${row.att_date}:${pid}`, rec?.status)
+  }
+  for (const row of stuQrRows[0]) {
+    const rec = parseAdmissionData(row.record_data)
+    countClassEntry(`${row.att_date}:${row.person_id}`, rec?.status)
+  }
+
+  const classAttendancePercentage = classTotalRecords > 0
+    ? Number(((classPresentCount / classTotalRecords) * 100).toFixed(1))
+    : 0
+  const classAbsencePercentage = classTotalRecords > 0
+    ? Number(((classAbsentCount / classTotalRecords) * 100).toFixed(1))
+    : 0
+
+  return res.json({
+    employeeId: employeeId || null,
+    staffTotalDays,
+    staffPresentDays,
+    staffAbsentDays,
+    staffLeaveDays,
+    staffAttendancePercentage,
+    staffAbsencePercentage,
+    classTotalRecords,
+    classPresentCount,
+    classAbsentCount,
+    classAttendancePercentage,
+    classAbsencePercentage,
   })
 }
 
@@ -198,6 +309,102 @@ async function findBlockedVanBusPickups(rows, { isQr = false, defaultAttendanceT
   return blockedNames
 }
 
+async function applyAttendanceRowsToDb(
+  connection,
+  { sourceKind, attType, attDate, branchId, contextKey, rows, attendanceType, reviewedBy = '' },
+) {
+  const cleanDate = String(attDate).slice(0, 24)
+  if (sourceKind === 'qr') {
+    for (const row of rows) {
+      const rawKey = row?.personId ?? row?.key ?? row?.id ?? ''
+      const personKey = String(rawKey).trim()
+      if (!personKey || personKey === 'undefined' || personKey === 'null') continue
+      const rowAttType = String(row?.attendanceType || attendanceType || 'Pickup')
+      const recordId =
+        attType === 'vanbus'
+          ? `${attType}:${cleanDate}:${rowAttType}:${personKey}`.slice(0, 158)
+          : `${attType}:${cleanDate}:${personKey}`.slice(0, 158)
+      const branch = validBranchId(row?.branchId || branchId) ? String(row?.branchId || branchId) : 'all'
+      const normalized = {
+        ...row,
+        personId: personKey,
+        date: cleanDate,
+        verifiedBy: row?.verifiedBy || reviewedBy || 'Admin',
+        ...(reviewedBy ? { approvedByPrincipal: reviewedBy, approvedAt: new Date().toISOString() } : {}),
+      }
+      await connection.execute(
+        'INSERT INTO qr_attendance_records (id, qr_type, att_date, branch_id, person_id, record_data) VALUES (?, ?, ?, ?, ?, ?) ON DUPLICATE KEY UPDATE branch_id = VALUES(branch_id), record_data = VALUES(record_data)',
+        [recordId, attType, cleanDate, branch, personKey.slice(0, 120), JSON.stringify(normalized)],
+      )
+    }
+    return rows.length
+  }
+
+  const branch = validBranchId(branchId) ? String(branchId) : 'all'
+  const ctx = String(contextKey || 'default').slice(0, 140)
+  for (const row of rows) {
+    if (!row?.key) continue
+    const recordId = `${attType}:${cleanDate}:${attType === 'exam' ? ctx : 'day'}:${String(row.key)}`.slice(0, 158)
+    const normalized = reviewedBy
+      ? { ...row, approvedByPrincipal: reviewedBy, approvedAt: new Date().toISOString() }
+      : row
+    await connection.execute(
+      'INSERT INTO attendance_records (id, att_type, att_date, branch_id, context_key, record_data) VALUES (?, ?, ?, ?, ?, ?) ON DUPLICATE KEY UPDATE branch_id = VALUES(branch_id), context_key = VALUES(context_key), record_data = VALUES(record_data)',
+      [recordId, attType, cleanDate, branch, ctx, JSON.stringify(normalized)],
+    )
+  }
+  return rows.length
+}
+
+async function createPendingApprovalRequest({
+  sourceKind,
+  attType,
+  attDate,
+  branchId,
+  contextKey,
+  rows,
+  user,
+  windowEval,
+  attendanceType = null,
+}) {
+  const id = `APR-${Date.now().toString(36)}-${crypto.randomBytes(3).toString('hex')}`
+  const requestedBy = String(user?.displayName || user?.name || user?.email || 'Teacher')
+  const requestedByRole = String(user?.role || ROLES.TEACHER)
+  const branch = validBranchId(branchId) ? String(branchId) : String(user?.branchId || '1')
+  const ctx = String(contextKey || 'default').slice(0, 140)
+  const cleanDate = String(attDate).slice(0, 24)
+  const payloadData = {
+    rows,
+    ...(attendanceType ? { attendanceType } : {}),
+    window: windowEval,
+  }
+  await db.execute(
+    'INSERT INTO attendance_approval_requests (id, source_kind, att_type, att_date, branch_id, context_key, status, requested_by, requested_by_role, request_reason, payload_data) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)',
+    [
+      id,
+      sourceKind,
+      attType,
+      cleanDate,
+      branch,
+      ctx,
+      'Pending',
+      requestedBy.slice(0, 160),
+      requestedByRole.slice(0, 32),
+      String(windowEval.reason || 'Submitted after entry window').slice(0, 500),
+      JSON.stringify(payloadData),
+    ],
+  )
+  return {
+    requestId: id,
+    requiresApproval: true,
+    pendingApproval: true,
+    status: 'Pending Approval',
+    saved: 0,
+    window: windowEval,
+    message: `${windowEval.reason} Request #${id} queued for Principal approval.`,
+  }
+}
+
 export async function saveAttendanceRecords(req, res) {
   const { type, date, branchId, contextKey, rows } = req.body || {}
   if (!['student', 'employee', 'exam', 'vanbus'].includes(type) || !date || !Array.isArray(rows) || rows.length === 0) {
@@ -214,17 +421,34 @@ export async function saveAttendanceRecords(req, res) {
       })
     }
   }
+
+  const settings = await loadQrSettings()
+  const windowEval = evaluateAttendanceEntryWindow({ type, date, settings })
+  if (!canBypassAttendanceWindow(req.user) && windowEval.requiresApproval) {
+    const pendingPayload = await createPendingApprovalRequest({
+      sourceKind: 'attendance',
+      attType: type,
+      attDate: date,
+      branchId: branch,
+      contextKey: ctx,
+      rows,
+      user: req.user,
+      windowEval,
+    })
+    return res.status(202).json(pendingPayload)
+  }
+
   const connection = await db.getConnection()
   try {
     await connection.beginTransaction()
-    for (const row of rows) {
-      if (!row?.key) continue
-      const recordId = `${type}:${date}:${type === 'exam' ? ctx : 'day'}:${String(row.key)}`.slice(0, 158)
-      await connection.execute(
-        'INSERT INTO attendance_records (id, att_type, att_date, branch_id, context_key, record_data) VALUES (?, ?, ?, ?, ?, ?) ON DUPLICATE KEY UPDATE branch_id = VALUES(branch_id), context_key = VALUES(context_key), record_data = VALUES(record_data)',
-        [recordId, type, String(date).slice(0, 24), branch, ctx, JSON.stringify(row)],
-      )
-    }
+    await applyAttendanceRowsToDb(connection, {
+      sourceKind: 'attendance',
+      attType: type,
+      attDate: date,
+      branchId: branch,
+      contextKey: ctx,
+      rows,
+    })
     await connection.commit()
   } catch (error) {
     await connection.rollback()
@@ -232,7 +456,7 @@ export async function saveAttendanceRecords(req, res) {
   } finally {
     connection.release()
   }
-  return res.json({ saved: rows.length })
+  return res.json({ saved: rows.length, requiresApproval: false, window: windowEval })
 }
 
 async function resolvePersonForAttendance({
@@ -240,6 +464,8 @@ async function resolvePersonForAttendance({
   personId,
   identifier,
   qrCode,
+  barcode,
+  vanBarcode,
   rollNo,
   branchId,
   className,
@@ -247,6 +473,7 @@ async function resolvePersonForAttendance({
 } = {}) {
   const rawPersonId = personId == null ? '' : String(personId).trim()
   const rawQr = qrCode == null ? '' : String(qrCode).trim()
+  const rawBarcode = (barcode ?? vanBarcode) == null ? '' : String(barcode ?? vanBarcode).trim()
   const rawRoll = rollNo == null ? '' : String(rollNo).trim()
   const rawIdentifier = identifier == null ? '' : String(identifier).trim()
 
@@ -292,6 +519,7 @@ async function resolvePersonForAttendance({
       admissionNo,
       rollNo: cleanRoll,
       qrCode: `STU-${admissionNo || id}`,
+      vanBarcode: `VAN-${admissionNo || id}`,
       name: String(s.name || `${s.firstName || ''} ${s.lastName || ''}`.trim() || ''),
       branchId: String(row.branch_id || s.branchId || '1'),
       className: String(s.class || s.classApplied || s.className || '').trim(),
@@ -307,21 +535,32 @@ async function resolvePersonForAttendance({
     return /^\d+$/.test(s) ? String(Number(s)) : s
   }
 
-  // 1. Direct personId / qrCode / STU-admission match across all students
-  const directKey = (rawPersonId || rawQr || (rawIdentifier && /^stu-/i.test(rawIdentifier) ? rawIdentifier : '')).toLowerCase()
+  // 1. Direct personId / qrCode / barcode / STU- or VAN-admission match across all students
+  const directKey = (
+    rawPersonId ||
+    rawBarcode ||
+    rawQr ||
+    (rawIdentifier && /^(?:stu|van|bc)-/i.test(rawIdentifier) ? rawIdentifier : '')
+  ).toLowerCase()
   if (directKey) {
-    const stripped = directKey.replace(/^stu-/, '')
+    const stripped = directKey.replace(/^(?:stu|van|bc)-/, '')
     const directMatch = students.find(
       (s) =>
         s.id.toLowerCase() === directKey ||
         s.admissionNo.toLowerCase() === directKey ||
         s.admissionNo.toLowerCase() === stripped ||
-        s.qrCode.toLowerCase() === directKey,
+        s.qrCode.toLowerCase() === directKey ||
+        s.vanBarcode.toLowerCase() === directKey,
     )
     if (directMatch) {
       return {
         person: directMatch,
-        resolvedVia: rawQr || /^stu-/i.test(directKey) ? 'QR Code' : 'Admission No',
+        resolvedVia:
+          rawBarcode || /^(?:van|bc)-/i.test(directKey)
+            ? 'Barcode'
+            : rawQr || /^stu-/i.test(directKey)
+              ? 'QR Code'
+              : 'Admission No',
       }
     }
   }
@@ -449,6 +688,28 @@ export async function markByIdentifier(req, res) {
     updatedAt: new Date().toISOString(),
   }
 
+  const settings = await loadQrSettings()
+  const windowEval = evaluateAttendanceEntryWindow({ type: 'student', date, settings })
+  if (!canBypassAttendanceWindow(user) && windowEval.requiresApproval) {
+    const pendingPayload = await createPendingApprovalRequest({
+      sourceKind: 'attendance',
+      attType: 'student',
+      attDate: date,
+      branchId: effectiveBranch,
+      contextKey: ctx,
+      rows: [recordData],
+      user,
+      windowEval,
+    })
+    return res.status(202).json({
+      ...pendingPayload,
+      ok: true,
+      record: { ...recordData, approvalStatus: 'Pending Approval' },
+      matchedStudent: stu,
+      resolvedVia: mode,
+    })
+  }
+
   await db.execute(
     'INSERT INTO attendance_records (id, att_type, att_date, branch_id, context_key, record_data) VALUES (?, ?, ?, ?, ?, ?) ON DUPLICATE KEY UPDATE branch_id = VALUES(branch_id), context_key = VALUES(context_key), record_data = VALUES(record_data)',
     [recordId, 'student', String(date).slice(0, 24), effectiveBranch, ctx, JSON.stringify(recordData)],
@@ -459,6 +720,8 @@ export async function markByIdentifier(req, res) {
     record: recordData,
     matchedStudent: stu,
     resolvedVia: mode,
+    requiresApproval: false,
+    window: windowEval,
   })
 }
 
@@ -484,6 +747,7 @@ export async function qrBootstrap(req, res) {
       photo: photoById.get(String(s.id)) || full?.photo || '',
       academicYear: full?.academicYear || '2025-26',
       qrCode: `STU-${s.admissionNo || s.id}`,
+      vanBarcode: `VAN-${s.admissionNo || s.id}`,
     }
   })
 
@@ -517,8 +781,24 @@ export async function qrBootstrap(req, res) {
     ? students.filter((s) => String(s.id) === String(req.user.studentId))
     : students
 
+  const studentByKey = new Map()
+  scopedStudents.forEach((s) => {
+    studentByKey.set(String(s.id), s)
+    if (s.admissionNo) studentByKey.set(String(s.admissionNo), s)
+  })
+  const enrichedAllocations = enrichTransportRecords(rawTrAllocs, trSnapshot, 'studentId').map((al) => {
+    const stu = studentByKey.get(String(al.studentId || ''))
+    const codeSeed = stu?.admissionNo || al.admissionNo || al.studentId
+    return {
+      ...al,
+      qrCode: al.qrCode || (codeSeed ? `STU-${codeSeed}` : ''),
+      vanBarcode: al.vanBarcode || (codeSeed ? `VAN-${codeSeed}` : ''),
+    }
+  })
+
   return res.json({
     settings,
+    entryWindows: buildAttendanceWindowsSummary({ settings }),
     branches: catalog.branches,
     classes: catalog.classes,
     sections: catalog.sections,
@@ -529,15 +809,21 @@ export async function qrBootstrap(req, res) {
     routes: Array.isArray(trMap.routes) ? trMap.routes : [],
     vehicles: Array.isArray(trMap.vehicles) ? trMap.vehicles : [],
     stoppages: Array.isArray(trMap.stoppages) ? trMap.stoppages : [],
-    studentAllocations: enrichTransportRecords(rawTrAllocs, trSnapshot, 'studentId'),
+    studentAllocations: enrichedAllocations,
   })
 }
 
 export async function saveQrSettings(req, res) {
   const payload = req.body?.settings && typeof req.body.settings === 'object' ? req.body.settings : defaultQrSettings
+  const rawWinMin = Number(payload?.attendance?.entryWindowMinutes ?? defaultQrSettings.attendance.entryWindowMinutes)
   const merged = {
     qr: { ...defaultQrSettings.qr, ...(payload.qr || {}) },
-    attendance: { ...defaultQrSettings.attendance, ...(payload.attendance || {}) },
+    attendance: {
+      ...defaultQrSettings.attendance,
+      ...(payload.attendance || {}),
+      entryWindowEnabled: payload?.attendance?.entryWindowEnabled !== false,
+      entryWindowMinutes: Number.isFinite(rawWinMin) && rawWinMin >= 1 ? Math.round(rawWinMin) : 10,
+    },
     school: { ...defaultQrSettings.school, ...(payload.school || {}) },
     transport: { ...defaultQrSettings.transport, ...(payload.transport || {}) },
     employee: { ...defaultQrSettings.employee, ...(payload.employee || {}) },
@@ -546,7 +832,7 @@ export async function saveQrSettings(req, res) {
     'INSERT INTO qr_attendance_settings (id, settings_data) VALUES (?, ?) ON DUPLICATE KEY UPDATE settings_data = VALUES(settings_data)',
     ['default', JSON.stringify(merged)],
   )
-  return res.json({ settings: merged })
+  return res.json({ settings: merged, entryWindows: buildAttendanceWindowsSummary({ settings: merged }) })
 }
 
 export async function getQrRecords(req, res) {
@@ -598,6 +884,8 @@ export async function scanQr(req, res) {
     personId,
     identifier,
     qrCode,
+    barcode,
+    vanBarcode,
     rollNo,
     attendanceType,
     attendanceMode,
@@ -606,9 +894,9 @@ export async function scanQr(req, res) {
     verifiedBy,
     payload,
   } = req.body || {}
-  const rawInputKey = String(personId ?? identifier ?? qrCode ?? rollNo ?? '').trim()
+  const rawInputKey = String(personId ?? identifier ?? barcode ?? vanBarcode ?? qrCode ?? rollNo ?? '').trim()
   if (!['school', 'vanbus', 'employee'].includes(type) || !date || !rawInputKey || rawInputKey === 'undefined' || rawInputKey === 'null') {
-    return res.status(400).json({ message: 'Attendance type, date, and QR code or roll number are required.' })
+    return res.status(400).json({ message: 'Attendance type, date, and QR code, barcode, or roll number are required.' })
   }
 
   const resolved = await resolvePersonForAttendance({
@@ -616,6 +904,7 @@ export async function scanQr(req, res) {
     personId,
     identifier,
     qrCode,
+    barcode: barcode ?? vanBarcode,
     rollNo,
     branchId,
     className,
@@ -626,7 +915,11 @@ export async function scanQr(req, res) {
   }
   const matchedPerson = resolved.person
   const normalizedPersonId = String(matchedPerson.id)
-  const resolvedMode = String(attendanceMode || resolved.resolvedVia || 'QR Code')
+  const resolvedMode = String(
+    attendanceMode ||
+      (type === 'vanbus' && resolved.resolvedVia !== 'Roll Number' ? 'Barcode' : resolved.resolvedVia) ||
+      (type === 'vanbus' ? 'Barcode' : 'QR Code'),
+  )
 
   const effectiveVanStatus = requestedStatus || (String(attendanceType || 'Pickup') === 'Drop' ? 'Dropped' : 'Boarded')
   if (type === 'vanbus' && String(attendanceType || 'Pickup') !== 'Drop' && effectiveVanStatus === 'Boarded') {
@@ -685,6 +978,7 @@ export async function scanQr(req, res) {
     admissionNo: payload?.admissionNo || matchedPerson.admissionNo || existing?.admissionNo || '',
     rollNo: payload?.rollNo || matchedPerson.rollNo || existing?.rollNo || '',
     qrCode: payload?.qrCode || matchedPerson.qrCode || existing?.qrCode || '',
+    vanBarcode: payload?.vanBarcode || matchedPerson.vanBarcode || existing?.vanBarcode || '',
     className: payload?.className || matchedPerson.className || existing?.className || '',
     section: payload?.section || matchedPerson.section || existing?.section || '',
     date: String(date).slice(0, 24),
@@ -693,7 +987,16 @@ export async function scanQr(req, res) {
     attendanceMode: resolvedMode,
     scanTime: existing && settings.attendance?.duplicateHandling === 'Ignore' ? existing.scanTime : scanTime,
     status: computedStatus,
-    verifiedBy: String(verifiedBy || user?.displayName || user?.name || (resolvedMode === 'Roll Number' ? 'Roll Number Entry' : 'QR Scanner Device')),
+    verifiedBy: String(
+      verifiedBy ||
+        user?.displayName ||
+        user?.name ||
+        (resolvedMode === 'Roll Number'
+          ? 'Roll Number Entry'
+          : resolvedMode === 'Barcode'
+            ? 'Van Barcode Scanner'
+            : 'QR Scanner Device'),
+    ),
     updatedAt: new Date().toISOString(),
   }
 
@@ -709,11 +1012,39 @@ export async function scanQr(req, res) {
     }
   }
 
+  const windowEval = evaluateAttendanceEntryWindow({ type, date, settings })
+  if (!canBypassAttendanceWindow(user) && windowEval.requiresApproval) {
+    const pendingPayload = await createPendingApprovalRequest({
+      sourceKind: 'qr',
+      attType: type,
+      attDate: date,
+      branchId: nextRecord.branchId,
+      contextKey: `${type}:${nextRecord.branchId}:${nextRecord.className || 'All'}`,
+      rows: [nextRecord],
+      user,
+      windowEval,
+      attendanceType: type === 'vanbus' ? String(attendanceType || 'Pickup') : null,
+    })
+    return res.status(202).json({
+      ...pendingPayload,
+      record: { ...nextRecord, approvalStatus: 'Pending Approval' },
+      matchedStudent: matchedPerson,
+      resolvedVia: resolvedMode,
+    })
+  }
+
   await db.execute(
     'INSERT INTO qr_attendance_records (id, qr_type, att_date, branch_id, person_id, record_data) VALUES (?, ?, ?, ?, ?, ?) ON DUPLICATE KEY UPDATE branch_id = VALUES(branch_id), record_data = VALUES(record_data)',
     [recordId, type, String(date).slice(0, 24), nextRecord.branchId, normalizedPersonId.slice(0, 120), JSON.stringify(nextRecord)],
   )
-  return res.json({ record: nextRecord, updated: Boolean(existing), matchedStudent: matchedPerson, resolvedVia: resolvedMode })
+  return res.json({
+    record: nextRecord,
+    updated: Boolean(existing),
+    matchedStudent: matchedPerson,
+    resolvedVia: resolvedMode,
+    requiresApproval: false,
+    window: windowEval,
+  })
 }
 
 export async function saveQrRecords(req, res) {
@@ -731,29 +1062,35 @@ export async function saveQrRecords(req, res) {
       })
     }
   }
+  const settings = await loadQrSettings()
+  const windowEval = evaluateAttendanceEntryWindow({ type, date, settings })
+  if (!canBypassAttendanceWindow(user) && windowEval.requiresApproval) {
+    const pendingPayload = await createPendingApprovalRequest({
+      sourceKind: 'qr',
+      attType: type,
+      attDate: date,
+      branchId: validBranchId(branchId) ? String(branchId) : 'all',
+      contextKey: `${type}:${attendanceType || 'default'}`,
+      rows,
+      user,
+      windowEval,
+      attendanceType: type === 'vanbus' ? String(attendanceType || 'Pickup') : null,
+    })
+    return res.status(202).json(pendingPayload)
+  }
+
   const connection = await db.getConnection()
   try {
     await connection.beginTransaction()
-    for (const row of rows) {
-      const rawKey = row?.personId ?? row?.key ?? row?.id ?? ''
-      const personKey = String(rawKey).trim()
-      if (!personKey || personKey === 'undefined' || personKey === 'null') continue
-      const rowAttType = String(row?.attendanceType || attendanceType || 'Pickup')
-      const recordId = type === 'vanbus'
-        ? `${type}:${date}:${rowAttType}:${personKey}`.slice(0, 158)
-        : `${type}:${date}:${personKey}`.slice(0, 158)
-      const branch = validBranchId(row?.branchId || branchId) ? String(row?.branchId || branchId) : 'all'
-      const normalized = {
-        ...row,
-        personId: personKey,
-        date: String(date).slice(0, 24),
-        verifiedBy: row?.verifiedBy || user?.name || 'Admin',
-      }
-      await connection.execute(
-        'INSERT INTO qr_attendance_records (id, qr_type, att_date, branch_id, person_id, record_data) VALUES (?, ?, ?, ?, ?, ?) ON DUPLICATE KEY UPDATE branch_id = VALUES(branch_id), record_data = VALUES(record_data)',
-        [recordId, type, String(date).slice(0, 24), branch, personKey.slice(0, 120), JSON.stringify(normalized)],
-      )
-    }
+    await applyAttendanceRowsToDb(connection, {
+      sourceKind: 'qr',
+      attType: type,
+      attDate: date,
+      branchId,
+      attendanceType,
+      rows,
+      reviewedBy: user?.name || '',
+    })
     await connection.commit()
   } catch (error) {
     await connection.rollback()
@@ -761,5 +1098,154 @@ export async function saveQrRecords(req, res) {
   } finally {
     connection.release()
   }
-  return res.json({ saved: rows.length })
+  return res.json({ saved: rows.length, requiresApproval: false, window: windowEval })
+}
+
+export async function getWindowStatus(req, res) {
+  const settings = await loadQrSettings()
+  const date = req.query.date ? String(req.query.date).slice(0, 10) : undefined
+  const windows = buildAttendanceWindowsSummary({ settings, date })
+
+  const branchClause = isBranchScoped(req.user)
+    ? 'AND branch_id = ?'
+    : ''
+  const params = isBranchScoped(req.user) ? [String(req.user.branchId)] : []
+  const [[countRow]] = await db.execute(
+    `SELECT COUNT(*) AS cnt FROM attendance_approval_requests WHERE status = 'Pending' ${branchClause}`,
+    params,
+  )
+  return res.json({
+    settings,
+    windows,
+    pendingCount: Number(countRow?.cnt || 0),
+    canBypassWindow: canBypassAttendanceWindow(req.user),
+  })
+}
+
+export async function listAttendanceApprovals(req, res) {
+  const status = String(req.query.status || 'all').trim()
+  const branchParam = req.query.branchId ? String(req.query.branchId) : 'all'
+  const effectiveBranch = isBranchScoped(req.user)
+    ? String(req.user.branchId)
+    : (branchParam !== 'all' && validBranchId(branchParam) ? branchParam : null)
+
+  let sql = 'SELECT id, source_kind, att_type, att_date, branch_id, context_key, status, requested_by, requested_by_role, request_reason, reviewed_by, reviewed_at, review_notes, payload_data, created_at FROM attendance_approval_requests WHERE 1=1'
+  const params = []
+  if (effectiveBranch) {
+    sql += ' AND branch_id = ?'
+    params.push(effectiveBranch)
+  }
+  if (status !== 'all' && ['Pending', 'Approved', 'Rejected'].includes(status)) {
+    sql += ' AND status = ?'
+    params.push(status)
+  }
+  if (req.user?.role === ROLES.TEACHER) {
+    const teacherName = String(req.user?.displayName || req.user?.name || req.user?.email || '')
+    sql += ' AND requested_by = ?'
+    params.push(teacherName)
+  }
+  sql += ' ORDER BY created_at DESC LIMIT 200'
+
+  const [rows] = await db.execute(sql, params)
+  const requests = rows.map((r) => {
+    const payload = parseAdmissionData(r.payload_data) || {}
+    return {
+      id: r.id,
+      sourceKind: r.source_kind,
+      attType: r.att_type,
+      attDate: r.att_date,
+      branchId: r.branch_id,
+      contextKey: r.context_key,
+      status: r.status,
+      requestedBy: r.requested_by,
+      requestedByRole: r.requested_by_role,
+      requestReason: r.request_reason,
+      reviewedBy: r.reviewed_by || '',
+      reviewedAt: r.reviewed_at || null,
+      reviewNotes: r.review_notes || '',
+      rowCount: Array.isArray(payload.rows) ? payload.rows.length : 0,
+      window: payload.window || null,
+      rows: Array.isArray(payload.rows) ? payload.rows : [],
+      createdAt: r.created_at,
+    }
+  })
+
+  const pending = requests.filter((x) => x.status === 'Pending').length
+  const approved = requests.filter((x) => x.status === 'Approved').length
+  const rejected = requests.filter((x) => x.status === 'Rejected').length
+  return res.json({
+    requests,
+    counts: { pending, approved, rejected },
+  })
+}
+
+export async function reviewAttendanceApproval(req, res) {
+  if (!canBypassAttendanceWindow(req.user)) {
+    return res.status(403).json({ message: 'Principal or Admin role is required to approve or reject attendance.' })
+  }
+  const id = String(req.params.id || '').trim()
+  const action = String(req.body?.action || '').trim().toLowerCase()
+  const reviewNotes = String(req.body?.reviewNotes || '').trim().slice(0, 500)
+  if (!id || !['approve', 'reject'].includes(action)) {
+    return res.status(400).json({ message: 'Valid request ID and action (approve or reject) are required.' })
+  }
+
+  const [[existing]] = await db.execute(
+    'SELECT * FROM attendance_approval_requests WHERE id = ? LIMIT 1',
+    [id],
+  )
+  if (!existing) {
+    return res.status(404).json({ message: 'Attendance approval request not found.' })
+  }
+  if (isBranchScoped(req.user) && String(existing.branch_id) !== String(req.user.branchId)) {
+    return res.status(403).json({ message: 'Cannot review attendance approval requests from another branch.' })
+  }
+  if (existing.status !== 'Pending') {
+    return res.status(409).json({ message: `This request has already been ${existing.status.toLowerCase()}.` })
+  }
+
+  const payload = parseAdmissionData(existing.payload_data) || {}
+  const rows = Array.isArray(payload.rows) ? payload.rows : []
+  const reviewer = String(req.user?.displayName || req.user?.name || req.user?.email || 'Principal')
+  const nextStatus = action === 'approve' ? 'Approved' : 'Rejected'
+
+  const connection = await db.getConnection()
+  try {
+    await connection.beginTransaction()
+    let appliedCount = 0
+    if (action === 'approve' && rows.length > 0) {
+      appliedCount = await applyAttendanceRowsToDb(connection, {
+        sourceKind: existing.source_kind,
+        attType: existing.att_type,
+        attDate: existing.att_date,
+        branchId: existing.branch_id,
+        contextKey: existing.context_key,
+        rows,
+        attendanceType: payload.attendanceType || null,
+        reviewedBy: reviewer,
+      })
+    }
+    await connection.execute(
+      'UPDATE attendance_approval_requests SET status = ?, reviewed_by = ?, reviewed_at = NOW(), review_notes = ? WHERE id = ?',
+      [nextStatus, reviewer.slice(0, 160), reviewNotes, id],
+    )
+    await connection.commit()
+
+    return res.json({
+      id,
+      status: nextStatus,
+      reviewedBy: reviewer,
+      reviewNotes,
+      appliedCount,
+      message:
+        action === 'approve'
+          ? `Approved by Principal and applied ${appliedCount} attendance record(s).`
+          : 'Attendance request rejected.',
+    })
+  } catch (error) {
+    await connection.rollback()
+    throw error
+  } finally {
+    connection.release()
+  }
 }

@@ -21,6 +21,33 @@ export function ExamResult() {
 
   const examName = (id) => store.onlineExams.find((exam) => exam.id === id)?.title || id
 
+  const previousByResultId = useMemo(() => {
+    const byStudent = new Map()
+    for (const r of store.results) {
+      const key = String(r.admissionNo || r.studentName || '').trim().toLowerCase()
+      if (!key) continue
+      const list = byStudent.get(key) || []
+      list.push(r)
+      byStudent.set(key, list)
+    }
+    const map = {}
+    for (const list of byStudent.values()) {
+      list.sort((a, b) => String(a.submittedAt || a.id || '').localeCompare(String(b.submittedAt || b.id || '')))
+      for (let i = 0; i < list.length; i++) {
+        if (i > 0) {
+          const prev = list[i - 1]
+          const delta = Number((Number(list[i].percentage || 0) - Number(prev.percentage || 0)).toFixed(1))
+          map[list[i].id] = {
+            examTitle: examName(prev.examId),
+            percentage: Number(prev.percentage || 0),
+            delta,
+          }
+        }
+      }
+    }
+    return map
+  }, [store.results, store.onlineExams])
+
   const filtered = useMemo(() => {
     const q = search.trim().toLowerCase()
     return store.results.filter((result) => {
@@ -52,8 +79,22 @@ export function ExamResult() {
   }
 
   const exportRows = () => [
-    ['Student', 'Admission No', 'Quiz', 'Class', 'Marks', 'Percentage', 'Grade', 'Result'],
-    ...filtered.map((result) => [result.studentName, result.admissionNo, examName(result.examId), `${result.className} / ${result.section}`, `${result.obtainedMarks}/${result.totalMarks}`, `${result.percentage}%`, result.grade, result.status]),
+    ['Student', 'Admission No', 'Quiz', 'Class', 'Marks', 'Percentage', 'Prev Quiz %', 'Change', 'Grade', 'Result'],
+    ...filtered.map((result) => {
+      const prev = previousByResultId[result.id]
+      return [
+        result.studentName,
+        result.admissionNo,
+        examName(result.examId),
+        `${result.className} / ${result.section}`,
+        `${result.obtainedMarks}/${result.totalMarks}`,
+        `${result.percentage}%`,
+        prev ? `${prev.percentage}% (${prev.examTitle})` : '-',
+        prev ? `${prev.delta > 0 ? '+' : ''}${prev.delta}%` : '-',
+        result.grade,
+        result.status,
+      ]
+    }),
   ]
 
   const viewingExam = viewing ? store.onlineExams.find((exam) => exam.id === viewing.examId) : null
@@ -92,23 +133,41 @@ export function ExamResult() {
         <div className="overflow-x-auto">
           <table className="w-full min-w-[900px] text-left text-xs">
             <thead className="border-b border-slate-200 bg-slate-50 text-slate-600"><tr>
-              <th className="p-3">SL</th><th className="p-3">Student</th><th className="p-3">Quiz</th><th className="p-3">Class</th><th className="p-3">Marks</th><th className="p-3">Percentage</th><th className="p-3">Grade</th><th className="p-3">Result</th><th className="p-3 text-right">Action</th>
+              <th className="p-3">SL</th><th className="p-3">Student</th><th className="p-3">Quiz</th><th className="p-3">Class</th><th className="p-3">Marks</th><th className="p-3">Percentage</th><th className="p-3">Previous Quiz</th><th className="p-3">Grade</th><th className="p-3">Result</th><th className="p-3 text-right">Action</th>
             </tr></thead>
             <tbody className="divide-y divide-slate-100">
-              {paged.length === 0 && <tr><td colSpan={9}><EmptyState title="No results found" message="Adjust the filters or wait for students to submit a quiz." /></td></tr>}
-              {paged.map((result, index) => (
+              {paged.length === 0 && <tr><td colSpan={10}><EmptyState title="No results found" message="Adjust the filters or wait for students to submit a quiz." /></td></tr>}
+              {paged.map((result, index) => {
+                const prev = previousByResultId[result.id]
+                return (
                 <tr key={result.id} className="hover:bg-slate-50/70">
                   <td className="p-3">{(page - 1) * pageSize + index + 1}</td>
                   <td className="p-3"><div className="font-semibold text-slate-900">{result.studentName}</div><div className="text-[10px] text-slate-500">{result.admissionNo}</div></td>
-                  <td className="p-3 max-w-[260px] truncate">{examName(result.examId)}</td>
+                  <td className="p-3 max-w-[240px] truncate">{examName(result.examId)}</td>
                   <td className="p-3">{result.className} / {result.section}</td>
                   <td className="p-3">{result.obtainedMarks} / {result.totalMarks}</td>
-                  <td className="p-3">{result.percentage}%</td>
+                  <td className="p-3 font-mono font-bold text-blue-800">{result.percentage}%</td>
+                  <td className="p-3">
+                    {prev ? (
+                      <div className="space-y-0.5">
+                        <div className="flex items-center gap-1.5">
+                          <span className="font-mono font-semibold text-slate-700">{prev.percentage}%</span>
+                          <span className={`rounded px-1.5 py-0.5 text-[10px] font-bold ${prev.delta > 0 ? 'bg-emerald-50 text-emerald-700' : prev.delta < 0 ? 'bg-rose-50 text-rose-700' : 'bg-slate-100 text-slate-600'}`}>
+                            {prev.delta > 0 ? `+${prev.delta}%` : `${prev.delta}%`}
+                          </span>
+                        </div>
+                        <div className="text-[10px] text-slate-400 truncate max-w-[140px]">{prev.examTitle}</div>
+                      </div>
+                    ) : (
+                      <span className="text-slate-400">First quiz</span>
+                    )}
+                  </td>
                   <td className="p-3">{result.grade}</td>
                   <td className="p-3"><Pill tone={result.status === 'Pass' ? 'emerald' : 'rose'}>{result.status}</Pill></td>
                   <td className="p-3"><div className="flex justify-end"><button title="View Result" onClick={() => openView(result)} className="rounded-lg p-1.5 text-blue-700 hover:bg-slate-100"><Eye className="h-4 w-4" /></button></div></td>
                 </tr>
-              ))}
+                )
+              })}
             </tbody>
           </table>
         </div>

@@ -171,7 +171,17 @@ export function buildDateRange(from, to) {
 
 export const defaultQrSettings = {
   qr: { enabled: true, type: 'Student', format: 'QR Code', size: 'Medium', expiryEnabled: false, expiryDays: 30 },
-  attendance: { defaultStatus: 'Present', allowMultipleScans: false, duplicateHandling: 'Ignore', startTime: '07:30', endTime: '09:00', lateAfter: '08:10' },
+  attendance: {
+    defaultStatus: 'Present',
+    allowMultipleScans: false,
+    duplicateHandling: 'Ignore',
+    startTime: '07:30',
+    endTime: '09:00',
+    lateAfter: '08:10',
+    entryWindowEnabled: true,
+    entryWindowMinutes: 10,
+    employeeStartTime: '08:30',
+  },
   school: { enabled: true, startTime: '07:30', endTime: '09:00' },
   transport: { enabled: true, pickup: true, drop: true },
   employee: { enabled: true, checkIn: '08:30', checkOut: '16:00' },

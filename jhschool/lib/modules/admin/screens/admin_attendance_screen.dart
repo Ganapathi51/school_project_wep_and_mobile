@@ -30,6 +30,10 @@ class _AdminAttendanceScreenState extends State<AdminAttendanceScreen>
   String _absentLabel = 'Absent (8%)';
   String _staffPresentText = '46/48';
   String _subtitleSummary = '1,148 of 1,248 students present today (92%)';
+  Map<String, dynamic>? _windowSettings;
+  Map<String, dynamic>? _studentWindow;
+  List<Map<String, dynamic>> _pendingApprovals = const [];
+  bool _reviewBusy = false;
 
   List<Map<String, dynamic>> _classList = [
     {
@@ -161,9 +165,138 @@ class _AdminAttendanceScreenState extends State<AdminAttendanceScreen>
           }).toList();
         }
       });
+      await _loadWindowAndApprovals();
     } catch (_) {
       // Keep mock fallback on error.
     }
+  }
+
+  Future<void> _loadWindowAndApprovals() async {
+    if (!widget.state.hasApiSession) return;
+    try {
+      final winRes = await widget.state.adminService.fetchAttendanceWindowStatus();
+      final appRes = await widget.state.adminService.fetchAttendanceApprovals(
+        status: 'Pending',
+        branchId: widget.state.activeBranchId,
+      );
+      if (!mounted) return;
+      final windows = (winRes['windows'] as Map<String, dynamic>?) ?? const {};
+      setState(() {
+        _windowSettings = winRes['settings'] as Map<String, dynamic>?;
+        _studentWindow = windows['student'] as Map<String, dynamic>?;
+        _pendingApprovals = ((appRes['requests'] as List?) ?? const [])
+            .whereType<Map<String, dynamic>>()
+            .toList();
+      });
+    } catch (_) {}
+  }
+
+  Future<void> _reviewApproval(Map<String, dynamic> reqItem, String action) async {
+    if (_reviewBusy) return;
+    final id = (reqItem['id'] ?? '').toString();
+    if (id.isEmpty) return;
+    setState(() => _reviewBusy = true);
+    try {
+      final res = await widget.state.adminService.reviewAttendanceApproval(
+        id: id,
+        action: action,
+      );
+      if (!mounted) return;
+      await _loadWindowAndApprovals();
+      if (!mounted) return;
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(
+          content: Text((res['message'] ?? 'Approval updated.').toString()),
+          behavior: SnackBarBehavior.floating,
+          backgroundColor: action == 'approve' ? const Color(0xFF059669) : const Color(0xFFDC2626),
+        ),
+      );
+    } catch (e) {
+      if (!mounted) return;
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(content: Text('Review failed: $e'), behavior: SnackBarBehavior.floating),
+      );
+    } finally {
+      if (mounted) setState(() => _reviewBusy = false);
+    }
+  }
+
+  void _showWindowSettingsDialog() {
+    final att = (_windowSettings?['attendance'] as Map<String, dynamic>?) ?? const {};
+    final startCtrl = TextEditingController(text: (att['startTime'] ?? '07:30').toString());
+    final minsCtrl = TextEditingController(text: (att['entryWindowMinutes'] ?? 10).toString());
+    bool enforced = att['entryWindowEnabled'] != false;
+
+    showModalBottomSheet(
+      context: context,
+      isScrollControlled: true,
+      backgroundColor: Colors.transparent,
+      builder: (ctx) => StatefulBuilder(
+        builder: (ctx, setSheetState) => Container(
+          padding: EdgeInsets.fromLTRB(20.w, 18.h, 20.w, 24.h + MediaQuery.of(ctx).viewInsets.bottom),
+          decoration: BoxDecoration(color: Colors.white, borderRadius: BorderRadius.vertical(top: Radius.circular(24.r))),
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Text('Attendance Entry Window', style: GoogleFonts.inter(fontSize: 17.sp, fontWeight: FontWeight.w900, color: const Color(0xFF0F172A))),
+              SizedBox(height: 6.h),
+              Text(
+                'Teachers can mark attendance directly within this window. After that, Principal approval is required.',
+                style: GoogleFonts.inter(fontSize: 11.5.sp, color: const Color(0xFF64748B)),
+              ),
+              SizedBox(height: 12.h),
+              SwitchListTile.adaptive(
+                contentPadding: EdgeInsets.zero,
+                title: Text('Enforce Time Window', style: GoogleFonts.inter(fontSize: 13.sp, fontWeight: FontWeight.w700)),
+                value: enforced,
+                onChanged: (v) => setSheetState(() => enforced = v),
+              ),
+              Row(
+                children: [
+                  Expanded(
+                    child: TextField(
+                      controller: startCtrl,
+                      decoration: const InputDecoration(labelText: 'Start Time (HH:mm)', border: OutlineInputBorder()),
+                    ),
+                  ),
+                  SizedBox(width: 10.w),
+                  Expanded(
+                    child: TextField(
+                      controller: minsCtrl,
+                      keyboardType: TextInputType.number,
+                      decoration: const InputDecoration(labelText: 'Window (Minutes)', border: OutlineInputBorder()),
+                    ),
+                  ),
+                ],
+              ),
+              SizedBox(height: 16.h),
+              SizedBox(
+                width: double.infinity,
+                child: ElevatedButton(
+                  style: ElevatedButton.styleFrom(backgroundColor: const Color(0xFF1D4ED8), foregroundColor: Colors.white, padding: EdgeInsets.symmetric(vertical: 12.h)),
+                  onPressed: () async {
+                    final nextSettings = {
+                      ...?_windowSettings,
+                      'attendance': {
+                        ...att,
+                        'entryWindowEnabled': enforced,
+                        'startTime': startCtrl.text.trim().isEmpty ? '07:30' : startCtrl.text.trim(),
+                        'entryWindowMinutes': int.tryParse(minsCtrl.text.trim()) ?? 10,
+                      },
+                    };
+                    Navigator.pop(ctx);
+                    await widget.state.adminService.saveAttendanceWindowSettings(nextSettings);
+                    await _loadWindowAndApprovals();
+                  },
+                  child: const Text('Save Window Settings'),
+                ),
+              ),
+            ],
+          ),
+        ),
+      ),
+    );
   }
 
   @override
@@ -377,7 +510,12 @@ class _AdminAttendanceScreenState extends State<AdminAttendanceScreen>
 
                   // Quick Action Buttons (Take Attendance & QR Scanner)
                   _buildActionButtons(),
-                  SizedBox(height: 18.h),
+                  SizedBox(height: 16.h),
+
+                  if (_studentWindow != null || _pendingApprovals.isNotEmpty) ...[
+                    _buildPrincipalApprovalsSection(),
+                    SizedBox(height: 16.h),
+                  ],
 
                   // Filter Pills
                   _buildFilterPills(),
@@ -418,6 +556,116 @@ class _AdminAttendanceScreenState extends State<AdminAttendanceScreen>
             ),
           ),
         ),
+        ],
+      ),
+    );
+  }
+
+  Widget _buildPrincipalApprovalsSection() {
+    final winMin = _studentWindow?['windowMinutes'] ?? 10;
+    final startTime = (_studentWindow?['startTime'] ?? '07:30').toString();
+    final cutoff = (_studentWindow?['cutoffTime'] ?? '07:40').toString();
+    final closed = _studentWindow?['requiresApproval'] == true;
+
+    return Container(
+      padding: EdgeInsets.all(14.w),
+      decoration: BoxDecoration(
+        color: Colors.white,
+        borderRadius: BorderRadius.circular(18.r),
+        border: Border.all(color: const Color(0xFFE2E8F0)),
+      ),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Row(
+            children: [
+              Expanded(
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Text(
+                      'Principal Approval Queue (${_pendingApprovals.length})',
+                      style: GoogleFonts.inter(fontSize: 13.5.sp, fontWeight: FontWeight.w800, color: const Color(0xFF0F172A)),
+                    ),
+                    Text(
+                      closed
+                          ? 'Window closed at $cutoff ($winMin min after $startTime)'
+                          : 'Window open until $cutoff ($winMin min after $startTime)',
+                      style: GoogleFonts.inter(fontSize: 11.sp, color: const Color(0xFF64748B)),
+                    ),
+                  ],
+                ),
+              ),
+              TextButton.icon(
+                onPressed: _showWindowSettingsDialog,
+                icon: Icon(Icons.tune_rounded, size: 15.sp, color: const Color(0xFF1D4ED8)),
+                label: Text('${winMin}m', style: GoogleFonts.inter(fontSize: 11.5.sp, fontWeight: FontWeight.w800, color: const Color(0xFF1D4ED8))),
+              ),
+            ],
+          ),
+          if (_pendingApprovals.isEmpty)
+            Padding(
+              padding: EdgeInsets.only(top: 6.h),
+              child: Text(
+                'No pending late-attendance approvals.',
+                style: GoogleFonts.inter(fontSize: 11.sp, color: const Color(0xFF64748B)),
+              ),
+            )
+          else ...[
+            SizedBox(height: 8.h),
+            ..._pendingApprovals.map((reqItem) {
+              return Container(
+                margin: EdgeInsets.only(bottom: 8.h),
+                padding: EdgeInsets.all(10.w),
+                decoration: BoxDecoration(
+                  color: const Color(0xFFFFFBEB),
+                  borderRadius: BorderRadius.circular(12.r),
+                  border: Border.all(color: const Color(0xFFFDE68A)),
+                ),
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Text(
+                      '${(reqItem['attType'] ?? 'student').toString().toUpperCase()} • ${reqItem['attDate']} • ${reqItem['rowCount']} entry/entries',
+                      style: GoogleFonts.inter(fontSize: 11.5.sp, fontWeight: FontWeight.w800, color: const Color(0xFF0F172A)),
+                    ),
+                    SizedBox(height: 2.h),
+                    Text(
+                      'By ${reqItem['requestedBy']} • ${reqItem['requestReason']}',
+                      style: GoogleFonts.inter(fontSize: 10.5.sp, color: const Color(0xFF475569)),
+                    ),
+                    SizedBox(height: 8.h),
+                    Row(
+                      mainAxisAlignment: MainAxisAlignment.end,
+                      children: [
+                        OutlinedButton(
+                          onPressed: _reviewBusy ? null : () => _reviewApproval(reqItem, 'reject'),
+                          style: OutlinedButton.styleFrom(
+                            foregroundColor: const Color(0xFFDC2626),
+                            side: const BorderSide(color: Color(0xFFFECACA)),
+                            padding: EdgeInsets.symmetric(horizontal: 10.w, vertical: 4.h),
+                            minimumSize: Size.zero,
+                          ),
+                          child: const Text('Reject'),
+                        ),
+                        SizedBox(width: 8.w),
+                        ElevatedButton(
+                          onPressed: _reviewBusy ? null : () => _reviewApproval(reqItem, 'approve'),
+                          style: ElevatedButton.styleFrom(
+                            backgroundColor: const Color(0xFF059669),
+                            foregroundColor: Colors.white,
+                            padding: EdgeInsets.symmetric(horizontal: 12.w, vertical: 4.h),
+                            minimumSize: Size.zero,
+                          ),
+                          child: const Text('Approve'),
+                        ),
+                      ],
+                    ),
+                  ],
+                ),
+              );
+            }),
+          ],
         ],
       ),
     );

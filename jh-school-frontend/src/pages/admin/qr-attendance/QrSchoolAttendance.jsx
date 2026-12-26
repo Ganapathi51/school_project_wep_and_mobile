@@ -1,5 +1,7 @@
 import { useCallback, useEffect, useMemo, useState } from 'react'
+import { useOutletContext } from 'react-router-dom'
 import { Download, Eye, QrCode, RotateCcw, Save, ScanLine, Search } from 'lucide-react'
+import { AttendanceApprovalsPanel } from '../../../components/AttendanceApprovalsPanel'
 import { Modal, PageHeader, Paginator, SummaryCard, ToastHost, useToast } from '../academic/AcademicUI'
 import {
   defaultQrSettings,
@@ -37,7 +39,11 @@ function Avatar({ name, photo }) {
 }
 
 export function QrSchoolAttendance() {
+  const outletCtx = useOutletContext() || {}
+  const currentUser = outletCtx.currentUser || null
+  const canApprove = currentUser?.role === 'super_admin' || currentUser?.role === 'admin'
   const { toast, notify, clearToast } = useToast()
+  const [approvalRefresh, setApprovalRefresh] = useState(0)
   const [draft, setDraft] = useState({ branch: 'all', className: 'all', section: 'all', date: todayStr, academicYear: 'all', status: 'all', search: '' })
   const [applied, setApplied] = useState({ branch: 'all', className: 'all', section: 'all', date: todayStr, academicYear: 'all', status: 'all', search: '' })
   const [page, setPage] = useState(1)
@@ -274,7 +280,11 @@ export function QrSchoolAttendance() {
         section: applied.section,
         ...(scanMode === 'Roll Number' ? { rollNo: raw, attendanceMode: 'Roll Number' } : scanMode === 'QR Code' ? { qrCode: raw, attendanceMode: 'QR Code' } : { identifier: raw }),
       })
-      if (result?.record) {
+      if (result?.requiresApproval) {
+        notify(result.message || 'Entry window closed. Submitted for Principal approval.', 'warning')
+        setApprovalRefresh((n) => n + 1)
+        setScanInput('')
+      } else if (result?.record) {
         const key = String(result.record.personId)
         setSavedByPerson((prev) => ({ ...prev, [key]: result.record }))
         notify(`${result.record.name} marked ${result.record.status} at ${result.record.scanTime} (${result.record.attendanceMode || 'QR Code'}).`)
@@ -309,19 +319,25 @@ export function QrSchoolAttendance() {
     }
     setSaving(true)
     try {
-      await saveQrAttendanceRows({
+      const res = await saveQrAttendanceRows({
         type: 'school',
         date: applied.date,
         branchId: applied.branch,
         rows: rowsToSave,
       })
-      setSavedByPerson((prev) => {
-        const next = { ...prev }
-        for (const r of rowsToSave) next[r.personId] = r
-        return next
-      })
-      setEditedRows({})
-      notify(`Saved ${rowsToSave.length} school QR attendance record(s) to database.`)
+      if (res?.requiresApproval) {
+        setEditedRows({})
+        notify(res.message || 'Entry window closed. Submitted for Principal approval.', 'warning')
+        setApprovalRefresh((n) => n + 1)
+      } else {
+        setSavedByPerson((prev) => {
+          const next = { ...prev }
+          for (const r of rowsToSave) next[r.personId] = r
+          return next
+        })
+        setEditedRows({})
+        notify(`Saved ${rowsToSave.length} school QR attendance record(s) to database.`)
+      }
     } catch (error) {
       notify(error.message || 'Failed to save QR attendance changes.', 'error')
     } finally {
@@ -364,6 +380,16 @@ export function QrSchoolAttendance() {
           <Save className="h-3.5 w-3.5" /> {saving ? 'Saving...' : `Save Changes${pendingCount ? ` (${pendingCount})` : ''}`}
         </button>
       </PageHeader>
+
+      <AttendanceApprovalsPanel
+        attType="school"
+        date={applied.date}
+        branchId={applied.branch}
+        canApprove={canApprove}
+        refreshTrigger={approvalRefresh}
+        onNotify={notify}
+        onApproved={() => loadRecordsForDate(applied.date)}
+      />
 
       <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 lg:grid-cols-4">
         {summary.map((item) => (

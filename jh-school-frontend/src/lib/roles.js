@@ -33,6 +33,7 @@ export const ADMIN_MODULE_OPTIONS = [
   { id: 'salary', label: 'Staff Salary & Payroll', group: 'Accounts (Kanakku Valakku)', defaultRoute: '/admin/employee/salary' },
   { id: 'attendance', label: 'Attendance Registers', group: 'Core & Operations', defaultRoute: '/admin/attendance' },
   { id: 'qr_attendance', label: 'QR Code Attendance', group: 'Core & Operations', defaultRoute: '/admin/qr-attendance/school' },
+  { id: 'leave_requests', label: 'Leave Requests & Principal Approval', group: 'Campus & Others', defaultRoute: '/admin/leave-requests' },
   { id: 'academic', label: 'Academic & Classes', group: 'Academics & Exams', defaultRoute: '/admin/academics/control-classes' },
   { id: 'arabic', label: 'Arabic Studies Management', group: 'Academics & Exams', defaultRoute: '/admin/arabic' },
   { id: 'homework', label: 'Homework', group: 'Academics & Exams', defaultRoute: '/admin/homework/daily-board' },
@@ -66,6 +67,7 @@ const ROLE_MODULES = {
     'salary',
     'attendance',
     'qr_attendance',
+    'leave_requests',
     'events',
     'staff_duties',
     'frontend',
@@ -76,6 +78,7 @@ const ROLE_MODULES = {
     'property_maintenance',
     'salary',
     'staff_duties',
+    'leave_requests',
     'frontend',
   ]),
   student: new Set([
@@ -85,6 +88,7 @@ const ROLE_MODULES = {
     'exams',
     'online_exam',
     'daily_activities',
+    'leave_requests',
     'events',
     'frontend',
   ]),
@@ -100,6 +104,7 @@ const ROUTE_PREFIX_TO_MODULE = [
   ['/admin/employee/salary', 'salary'],
   ['/admin/employee', 'employee'],
   ['/admin/cards', 'cards'],
+  ['/admin/certificates', 'cards'],
   ['/admin/academics', 'academic'],
   ['/admin/arabic', 'arabic'],
   ['/admin/subjects', 'academic'],
@@ -112,6 +117,7 @@ const ROUTE_PREFIX_TO_MODULE = [
   ['/admin/property-maintenance', 'property_maintenance'],
   ['/admin/attendance/employee', 'attendance'],
   ['/admin/attendance', 'attendance'],
+  ['/admin/leave-requests', 'leave_requests'],
   ['/admin/qr-attendance/settings', 'qr_attendance'],
   ['/admin/qr-attendance/reports/employee', 'qr_attendance'],
   ['/admin/qr-attendance', 'qr_attendance'],
@@ -148,6 +154,9 @@ export function canAccessModule(userOrRole, moduleId) {
     }
     if (moduleId === 'staff_duties') {
       return allowedSet.has('staff_duties') || (role === 'admin' && allowedSet.has('employee'))
+    }
+    if (moduleId === 'leave_requests') {
+      return allowedSet.has('leave_requests') || (role === 'admin' && (allowedSet.has('attendance') || allowedSet.has('documents') || allowedSet.has('employee')))
     }
     if (moduleId === 'salary') {
       return allowedSet.has('salary') || (role === 'admin' && (allowedSet.has('employee') || allowedSet.has('office_accounting')))

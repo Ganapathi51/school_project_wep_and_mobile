@@ -7,6 +7,7 @@ class StudentAttendanceSummary {
   final int daysAbsent;
   final int leaveDays;
   final double percentage;
+  final double absencePercentage;
   final List<Map<String, dynamic>> records;
 
   const StudentAttendanceSummary({
@@ -15,16 +16,22 @@ class StudentAttendanceSummary {
     required this.daysAbsent,
     required this.leaveDays,
     required this.percentage,
+    this.absencePercentage = 0,
     required this.records,
   });
 
   factory StudentAttendanceSummary.fromJson(Map<String, dynamic> json) {
+    final total = (json['totalWorkingDays'] as num?)?.toInt() ?? 0;
+    final absent = (json['daysAbsent'] as num?)?.toInt() ?? 0;
+    final absPct = (json['absencePercentage'] as num?)?.toDouble() ??
+        (total > 0 ? double.parse(((absent / total) * 100).toStringAsFixed(1)) : 0.0);
     return StudentAttendanceSummary(
-      totalWorkingDays: (json['totalWorkingDays'] as num?)?.toInt() ?? 0,
+      totalWorkingDays: total,
       daysPresent: (json['daysPresent'] as num?)?.toInt() ?? 0,
-      daysAbsent: (json['daysAbsent'] as num?)?.toInt() ?? 0,
+      daysAbsent: absent,
       leaveDays: (json['leaveDays'] as num?)?.toInt() ?? 0,
       percentage: (json['percentage'] as num?)?.toDouble() ?? 0,
+      absencePercentage: absPct,
       records: ((json['records'] as List?) ?? const [])
           .whereType<Map<String, dynamic>>()
           .toList(),
@@ -90,15 +97,23 @@ class StudentHomeworkData {
 
 class StudentExamBootstrap {
   final List<Map<String, dynamic>> examTerms;
+  final List<Map<String, dynamic>> examSetups;
   final List<Map<String, dynamic>> schedules;
   final List<Map<String, dynamic>> marksEntries;
+  final List<Map<String, dynamic>> examSummaries;
   final List<Map<String, dynamic>> gradeRanges;
+  final bool reportCardPublished;
+  final Map<String, dynamic> reportCardConfig;
 
   const StudentExamBootstrap({
     required this.examTerms,
+    this.examSetups = const [],
     required this.schedules,
     required this.marksEntries,
+    this.examSummaries = const [],
     required this.gradeRanges,
+    this.reportCardPublished = true,
+    this.reportCardConfig = const {},
   });
 }
 
@@ -207,10 +222,71 @@ class StudentService {
     return _client.get('/transport/my-status');
   }
 
+  Future<Map<String, dynamic>> fetchMyQrAndBarcodePass({String? date}) async {
+    final targetDate = (date != null && date.trim().isNotEmpty)
+        ? date.trim()
+        : DateTime.now().toIso8601String().substring(0, 10);
+    Map<String, dynamic> transportData = {};
+    Map<String, dynamic> qrBoot = {};
+    List<Map<String, dynamic>> schoolRecords = const [];
+    List<Map<String, dynamic>> vanRecords = const [];
+    try {
+      transportData = await _client.get('/transport/my-status');
+    } catch (_) {}
+    try {
+      qrBoot = await _client.get('/qr-attendance/bootstrap');
+    } catch (_) {}
+    try {
+      final sr = await _client.get(
+        '/qr-attendance/records',
+        query: {'type': 'school', 'date': targetDate},
+      );
+      schoolRecords = ((sr['records'] as List?) ?? const [])
+          .whereType<Map<String, dynamic>>()
+          .toList();
+    } catch (_) {}
+    try {
+      final vr = await _client.get(
+        '/qr-attendance/records',
+        query: {'type': 'vanbus', 'date': targetDate},
+      );
+      vanRecords = ((vr['records'] as List?) ?? const [])
+          .whereType<Map<String, dynamic>>()
+          .toList();
+    } catch (_) {}
+    final students = ((qrBoot['students'] as List?) ?? const [])
+        .whereType<Map<String, dynamic>>()
+        .toList();
+    final firstStudent =
+        students.isNotEmpty ? students.first : <String, dynamic>{};
+    final qrCode =
+        (transportData['qrCode'] ?? firstStudent['qrCode'] ?? '').toString();
+    final vanBarcode =
+        (transportData['vanBarcode'] ?? firstStudent['vanBarcode'] ?? '')
+            .toString();
+    return {
+      'date': targetDate,
+      'qrCode': qrCode,
+      'vanBarcode': vanBarcode,
+      'student': firstStudent,
+      'transportAccess': transportData['access'],
+      'transportAllocation': transportData['allocation'],
+      'schoolRecord': schoolRecords.isNotEmpty ? schoolRecords.first : null,
+      'vanRecords': vanRecords,
+    };
+  }
+
   Future<StudentExamBootstrap> fetchExamBootstrap() async {
     final data = await _client.get('/exam/bootstrap');
+    final cfg = (data['reportCardConfig'] as Map<String, dynamic>?) ?? const {};
+    final bool isPublished = data.containsKey('reportCardPublished')
+        ? data['reportCardPublished'] == true
+        : (data['reportCardConfig'] is Map ? cfg['enabled'] == true : true);
     return StudentExamBootstrap(
       examTerms: ((data['examTerms'] as List?) ?? const [])
+          .whereType<Map<String, dynamic>>()
+          .toList(),
+      examSetups: ((data['examSetups'] as List?) ?? const [])
           .whereType<Map<String, dynamic>>()
           .toList(),
       schedules: ((data['schedules'] as List?) ?? const [])
@@ -219,9 +295,14 @@ class StudentService {
       marksEntries: ((data['marksEntries'] as List?) ?? const [])
           .whereType<Map<String, dynamic>>()
           .toList(),
+      examSummaries: ((data['examSummaries'] as List?) ?? const [])
+          .whereType<Map<String, dynamic>>()
+          .toList(),
       gradeRanges: ((data['gradeRanges'] as List?) ?? const [])
           .whereType<Map<String, dynamic>>()
           .toList(),
+      reportCardPublished: isPublished,
+      reportCardConfig: cfg,
     );
   }
 

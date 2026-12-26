@@ -8,6 +8,7 @@ router.use('/exam', requireAuth, requireAccess('exams', 'super_admin', 'admin', 
 router.use('/online-exam', requireAuth, requireAccess('online_exam', 'super_admin', 'admin', 'teacher', 'student'), requireWriteAccess('online_exam', 'super_admin', 'admin', 'teacher'))
 
 router.get('/exam/bootstrap', asyncRoute(examController.examBootstrap))
+router.put('/exam/report-cards/publish', requireRole('super_admin', 'admin'), asyncRoute(examController.publishReportCards))
 router.put('/exam/state', asyncRoute(examController.saveExamState))
 router.post('/exam/marks', asyncRoute(examController.createMarkEntry))
 router.post('/exam/marks/bulk', asyncRoute(examController.bulkCreateMarkEntries))

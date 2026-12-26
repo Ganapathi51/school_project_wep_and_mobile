@@ -28,6 +28,7 @@ export const DEFAULT_TEACHER_MODULES = [
   'salary',
   'attendance',
   'qr_attendance',
+  'leave_requests',
   'events',
   'staff_duties',
   'frontend',
@@ -39,6 +40,7 @@ export const DEFAULT_ARABIC_STAFF_MODULES = [
   'property_maintenance',
   'salary',
   'staff_duties',
+  'leave_requests',
   'frontend',
 ]
 
@@ -49,6 +51,7 @@ export const DEFAULT_STUDENT_MODULES = [
   'exams',
   'online_exam',
   'daily_activities',
+  'leave_requests',
   'events',
   'frontend',
 ]
@@ -84,6 +87,7 @@ export const ALL_ASSIGNABLE_MODULES = [
   'property_maintenance',
   'attendance',
   'qr_attendance',
+  'leave_requests',
   'events',
   'inventory',
   'frontend',

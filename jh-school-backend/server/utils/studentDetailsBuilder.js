@@ -2,6 +2,7 @@ import { db, get } from '../db.js'
 import { isBranchScoped, ROLES } from '../auth/roles.js'
 import { evaluateDocumentExpiry } from './documentReminders.js'
 import { loadAcademicCatalog, parseAdmissionData } from './helpers.js'
+import { isExamReportCardVisibleToParents, normalizeReportCardConfig } from './reportCardVisibility.js'
 import { loadTransportFeeControlSnapshot } from './transportAccess.js'
 
 const ADMIN_STUDENT_MODULES = new Set([
@@ -450,37 +451,128 @@ async function loadHomeworkSection(studentHeader) {
   }
 }
 
-async function loadExamsSection(studentHeader) {
-  const [examRows] = await db.query("SELECT collection_key, record_data FROM exam_collections WHERE collection_key = 'examSetups'")
-  const setups = examRows[0] ? parseAdmissionData(examRows[0].record_data) : []
-  const setupMap = new Map((Array.isArray(setups) ? setups : []).map((e) => [String(e.id), e]))
+async function loadExamsSection(studentHeader, viewerRole = '') {
+  const [examRows] = await db.query(
+    "SELECT collection_key, record_data FROM exam_collections WHERE collection_key IN ('examSetups', 'examTerms', 'reportCardPublishConfig')",
+  )
+  const storedMap = Object.fromEntries(examRows.map((r) => [r.collection_key, parseAdmissionData(r.record_data)]))
+  const setups = Array.isArray(storedMap.examSetups) ? storedMap.examSetups : []
+  const terms = Array.isArray(storedMap.examTerms) ? storedMap.examTerms : []
+  const reportCardConfig = normalizeReportCardConfig(storedMap.reportCardPublishConfig)
+  const setupMap = new Map(setups.map((e) => [String(e.id), e]))
 
   const [markRows] = await db.execute(
-    'SELECT id, exam_id, exam_date, subject_name, obtained_marks, remarks FROM exam_marks WHERE student_id = ? OR student_id = ? ORDER BY exam_date DESC',
+    'SELECT id, exam_id, exam_date, subject_name, student_id, obtained_marks, remarks FROM exam_marks WHERE student_id = ? OR student_id = ? ORDER BY exam_date ASC, created_at ASC',
     [studentHeader.id, studentHeader.admissionNo],
   )
-  const marks = markRows.map((r) => {
-    const setup = setupMap.get(String(r.exam_id))
-    const maxMarks = Number(setup?.maxMarks || setup?.totalMarks || 100)
-    const obtained = Number(r.obtained_marks || 0)
-    return {
-      id: String(r.id),
-      examId: String(r.exam_id),
-      examName: String(setup?.name || setup?.examName || r.exam_id),
-      examDate: String(r.exam_date || ''),
-      subjectName: String(r.subject_name || ''),
-      obtainedMarks: obtained,
-      maxMarks,
-      remarks: String(r.remarks || ''),
-    }
-  })
 
-  const totalObtained = marks.reduce((sum, m) => sum + m.obtainedMarks, 0)
-  const totalMax = marks.reduce((sum, m) => sum + (m.maxMarks > 0 ? m.maxMarks : 100), 0)
+  const isStudentViewer = viewerRole === ROLES.STUDENT
+  const visibleRows = isStudentViewer
+    ? markRows.filter((r) => isExamReportCardVisibleToParents(r.exam_id, reportCardConfig, setups))
+    : markRows
+
+  const reportCardPublished = isStudentViewer
+    ? reportCardConfig.enabled && (markRows.length > 0 ? visibleRows.length > 0 : reportCardConfig.mode === 'all' || reportCardConfig.publishedExamIds.length > 0)
+    : reportCardConfig.enabled
+
+  if (isStudentViewer && !reportCardPublished) {
+    return {
+      totalEntries: 0,
+      averagePercentage: 0,
+      latestExam: null,
+      previousExam: null,
+      termCount: terms.length,
+      reportCardPublished: false,
+      publishMessage: 'Report cards have not been published by Admin yet.',
+      marks: [],
+    }
+  }
+
+  const normalized = visibleRows.map((r) => ({
+    id: String(r.id),
+    examId: String(r.exam_id),
+    examDate: String(r.exam_date || ''),
+    subject: String(r.subject_name || ''),
+    studentId: String(r.student_id || studentHeader.id),
+    obtainedMarks: Number(r.obtained_marks || 0),
+    remarks: String(r.remarks || ''),
+  }))
+
+  // Chronological per-subject comparison
+  const bySubj = new Map()
+  for (const m of normalized) {
+    const k = m.subject.trim().toLowerCase()
+    const list = bySubj.get(k) || []
+    list.push(m)
+    bySubj.set(k, list)
+  }
+  const enriched = []
+  for (const m of normalized) {
+    const setup = setupMap.get(String(m.examId))
+    const subjCfg = Array.isArray(setup?.subjects)
+      ? setup.subjects.find((s) => String(s?.subject || '').trim().toLowerCase() === m.subject.trim().toLowerCase())
+      : null
+    const maxMarks = Number(subjCfg?.maxMarks ?? setup?.maxMarks ?? setup?.totalMarks ?? 100) || 100
+    const percentage = Number(((m.obtainedMarks / maxMarks) * 100).toFixed(1))
+    enriched.push({
+      id: m.id,
+      examId: m.examId,
+      examName: String(setup?.name || setup?.examName || m.examId),
+      examDate: m.examDate || String(setup?.startDate || ''),
+      subjectName: m.subject,
+      obtainedMarks: m.obtainedMarks,
+      maxMarks,
+      percentage,
+      remarks: m.remarks,
+    })
+  }
+  const enrichedBySubj = new Map()
+  for (const item of enriched) {
+    const k = item.subjectName.trim().toLowerCase()
+    const list = enrichedBySubj.get(k) || []
+    list.push(item)
+    enrichedBySubj.set(k, list)
+  }
+  for (const list of enrichedBySubj.values()) {
+    for (let i = 0; i < list.length; i++) {
+      if (i > 0) {
+        list[i].previousExamName = list[i - 1].examName
+        list[i].previousPercentage = list[i - 1].percentage
+        list[i].percentageDelta = Number((list[i].percentage - list[i - 1].percentage).toFixed(1))
+      } else {
+        list[i].previousExamName = ''
+        list[i].previousPercentage = null
+        list[i].percentageDelta = null
+      }
+    }
+  }
+  enriched.reverse()
+
+  // Overall latest vs previous exam summary
+  const examBuckets = new Map()
+  for (const m of [...enriched].reverse()) {
+    const b = examBuckets.get(m.examId) || { examId: m.examId, examName: m.examName, examDate: m.examDate, obt: 0, max: 0 }
+    b.obt += m.obtainedMarks
+    b.max += m.maxMarks
+    examBuckets.set(m.examId, b)
+  }
+  const examOrder = [...examBuckets.values()].map((b) => ({
+    ...b,
+    percentage: b.max > 0 ? Number(((b.obt / b.max) * 100).toFixed(1)) : 0,
+  }))
+  const latestExam = examOrder.length > 0 ? examOrder[examOrder.length - 1] : null
+  const previousExam = examOrder.length > 1 ? examOrder[examOrder.length - 2] : null
+
+  const totalObtained = enriched.reduce((sum, m) => sum + m.obtainedMarks, 0)
+  const totalMax = enriched.reduce((sum, m) => sum + (m.maxMarks > 0 ? m.maxMarks : 100), 0)
   return {
-    totalEntries: marks.length,
+    totalEntries: enriched.length,
     averagePercentage: totalMax > 0 ? Number(((totalObtained / totalMax) * 100).toFixed(1)) : 0,
-    marks: marks.slice(0, 15),
+    latestExam,
+    previousExam,
+    termCount: terms.length,
+    reportCardPublished,
+    marks: enriched.slice(0, 15),
   }
 }
 
@@ -706,7 +798,7 @@ export async function buildRoleScopedStudentDetails(reqUser, studentLookupKey) {
     visibility.arabic ? loadArabicSection(studentHeader) : null,
     visibility.attendance ? loadAttendanceSection(studentHeader) : null,
     visibility.homework ? loadHomeworkSection(studentHeader) : null,
-    visibility.exams ? loadExamsSection(studentHeader) : null,
+    visibility.exams ? loadExamsSection(studentHeader, reqUser.role) : null,
     visibility.transport ? loadTransportSection(studentHeader, visibility) : null,
     visibility.fees ? loadFeesSection(studentHeader) : null,
     visibility.documents ? loadDocumentsSection(studentHeader) : null,

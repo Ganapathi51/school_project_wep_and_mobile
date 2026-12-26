@@ -176,6 +176,34 @@ export function QrSettings() {
               <input type="time" value={settings.attendance.lateAfter} onChange={(e) => updateGroup('attendance', { lateAfter: e.target.value })} className={inputCls} />
             </div>
           </div>
+          <div className="rounded-xl border border-emerald-200/80 bg-emerald-50/50 p-3 space-y-2.5">
+            <ToggleRow
+              label="Require Principal Approval After Entry Time Window"
+              checked={settings.attendance.entryWindowEnabled !== false}
+              onChange={(v) => updateGroup('attendance', { entryWindowEnabled: v })}
+            />
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+              <div>
+                <label className="text-xs font-semibold text-slate-600">
+                  Entry Window Duration (Minutes)
+                </label>
+                <input
+                  type="number"
+                  min={1}
+                  max={720}
+                  value={settings.attendance.entryWindowMinutes ?? 10}
+                  onChange={(e) => updateGroup('attendance', { entryWindowMinutes: Math.max(1, Number(e.target.value) || 10) })}
+                  className={inputCls}
+                />
+              </div>
+              <div className="flex flex-col justify-end text-[11px] text-slate-600 pb-1">
+                <span>
+                  Student / QR allowed for <strong>{settings.attendance.entryWindowMinutes ?? 10} min</strong> after{' '}
+                  <strong>{settings.attendance.startTime}</strong>; late teacher entries go to Principal Approval.
+                </span>
+              </div>
+            </div>
+          </div>
         </div>
 
         <div className="space-y-3 rounded-2xl border border-slate-200/80 bg-white p-5 shadow-sm">
@@ -194,8 +222,8 @@ export function QrSettings() {
         </div>
 
         <div className="space-y-3 rounded-2xl border border-slate-200/80 bg-white p-5 shadow-sm">
-          <h2 className="text-sm font-bold text-slate-900">Van / Bus & Employee QR Settings</h2>
-          <ToggleRow label="Van / Bus QR Attendance Enabled" checked={settings.transport.enabled} onChange={(v) => updateGroup('transport', { enabled: v })} />
+          <h2 className="text-sm font-bold text-slate-900">Van / Bus Barcode & Employee QR Settings</h2>
+          <ToggleRow label="Van / Bus Barcode Attendance Enabled" checked={settings.transport.enabled} onChange={(v) => updateGroup('transport', { enabled: v })} />
           <div className="grid grid-cols-2 gap-3">
             <ToggleRow label="Pickup Scan Active" checked={settings.transport.pickup} onChange={(v) => updateGroup('transport', { pickup: v })} />
             <ToggleRow label="Drop Scan Active" checked={settings.transport.drop} onChange={(v) => updateGroup('transport', { drop: v })} />

@@ -1146,6 +1146,12 @@ class _StudentDashboardScreenState extends State<StudentDashboardScreen> {
                             '${_liveAttendance != null && _liveAttendance!.totalWorkingDays > 0 ? _liveAttendance!.daysAbsent : 3}',
                           ),
                           _statRow(
+                            'Absence %',
+                            '${(_liveAttendance != null && _liveAttendance!.totalWorkingDays > 0 ? _liveAttendance!.absencePercentage : 3.0).toStringAsFixed(1)}%',
+                            valueColor: const Color(0xFFDC2626),
+                            isBold: true,
+                          ),
+                          _statRow(
                             'Total',
                             '${_liveAttendance != null && _liveAttendance!.totalWorkingDays > 0 ? _liveAttendance!.totalWorkingDays : 100}',
                             isBold: true,
@@ -1178,25 +1184,29 @@ class _StudentDashboardScreenState extends State<StudentDashboardScreen> {
     );
   }
 
-  Widget _statRow(String label, String value, {bool isBold = false}) {
+  Widget _statRow(String label, String value, {bool isBold = false, Color? valueColor}) {
     return Padding(
       padding: EdgeInsets.only(bottom: 1.h),
       child: Row(
         mainAxisAlignment: MainAxisAlignment.spaceBetween,
         children: [
-          Text(
-            label,
-            style: GoogleFonts.outfit(
-              fontSize: 8.5.sp,
-              color: isBold ? const Color(0xFF0F172A) : const Color(0xFF64748B),
-              fontWeight: isBold ? FontWeight.w900 : FontWeight.w600,
+          Flexible(
+            child: Text(
+              label,
+              maxLines: 1,
+              overflow: TextOverflow.ellipsis,
+              style: GoogleFonts.outfit(
+                fontSize: 8.5.sp,
+                color: isBold ? const Color(0xFF0F172A) : const Color(0xFF64748B),
+                fontWeight: isBold ? FontWeight.w900 : FontWeight.w600,
+              ),
             ),
           ),
           Text(
             value,
             style: GoogleFonts.outfit(
               fontSize: 8.5.sp,
-              color: isBold ? const Color(0xFF0F172A) : const Color(0xFF64748B),
+              color: valueColor ?? (isBold ? const Color(0xFF0F172A) : const Color(0xFF64748B)),
               fontWeight: isBold ? FontWeight.w900 : FontWeight.w700,
             ),
           ),

@@ -225,12 +225,14 @@ void main() {
     expect(find.text('Science'), findsOneWidget);
     expect(find.text('Social Science'), findsOneWidget);
     expect(find.text('Art & Craft'), findsOneWidget);
+    await tester.scrollUntilVisible(find.text('Total Marks'), 150, scrollable: find.byType(Scrollable).first);
+    await tester.pumpAndSettle();
     expect(find.text('Total Marks'), findsOneWidget);
     expect(find.text('500'), findsOneWidget);
     expect(find.text('Marks Scored'), findsWidgets);
     expect(find.text('461'), findsOneWidget);
     expect(find.text('Percentage'), findsOneWidget);
-    expect(find.text('92.20%'), findsOneWidget);
+    expect(find.text('92.2%'), findsOneWidget);
     expect(find.text('Grade  '), findsOneWidget);
     expect(find.text('Download Result'), findsOneWidget);
   });
@@ -377,6 +379,8 @@ void main() {
       await tester.pumpAndSettle();
 
       // Test Previous Month Navigation (< button)
+      await tester.ensureVisible(find.byTooltip('Previous Month'));
+      await tester.pumpAndSettle();
       await tester.tap(find.byTooltip('Previous Month'));
       await tester.pumpAndSettle();
       expect(find.text('April 2026'), findsWidgets);

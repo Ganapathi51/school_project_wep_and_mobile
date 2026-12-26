@@ -1,4 +1,5 @@
 import { db } from '../db.js'
+import { isBranchScoped } from '../auth/roles.js'
 import { adminBranches } from '../../seed-data/adminData.js'
 import { initialEmployees } from '../../seed-data/employeeData.js'
 import { initialAccounts, initialTransactions } from '../../seed-data/officeAccountingData.js'
@@ -16,6 +17,8 @@ import {
   initialVehicles,
 } from '../../seed-data/transportData.js'
 import { parseAdmissionData } from '../utils/helpers.js'
+import { buildDailyFeeCollectionReport } from '../utils/dailyFeeCollection.js'
+import { buildDocumentExpirySnapshot, dispatchDueSchoolDocumentReminders } from '../utils/documentReminders.js'
 
 export async function getSummary(req, res) {
   const branch = String(req.query.branch || 'all')
@@ -92,6 +95,16 @@ export async function getSummary(req, res) {
   const feeTotalTarget = feesRows.reduce((s, r) => s + r.target, 0)
   const feeTotalCollected = feesRows.reduce((s, r) => s + r.collected, 0)
   const feeTotalDue = feesRows.reduce((s, r) => s + r.due, 0)
+  const dailyFeeSnapshot = buildDailyFeeCollectionReport({
+    offlinePayments: Array.isArray(saMap.offlinePayments) ? saMap.offlinePayments : [],
+    invoices: Array.isArray(saMap.invoices) ? saMap.invoices : [],
+    paymentTypes: saMap.paymentTypes,
+    feesGroups: saMap.feesGroups,
+    feesTypes: saMap.feesTypes,
+    students: allStudents,
+    branches,
+    filters: { branch },
+  })
   const oaDeposits = transactions.filter((t) => t.type === 'Deposit').reduce((s, t) => s + Number(t.amount || 0), 0)
   const oaExpenses = transactions.filter((t) => t.type === 'Expense').reduce((s, t) => s + Number(t.amount || 0), 0)
 
@@ -191,11 +204,16 @@ export async function getSummary(req, res) {
     }
   })
 
+  const docLimit = Math.min(50, Math.max(5, Number(req.query.docLimit || 15)))
+  await dispatchDueSchoolDocumentReminders({ executor: db, branchId: branch }).catch(() => {})
+  const documents = await buildDocumentExpirySnapshot({ executor: db, branchId: branch, limit: docLimit })
+
   return res.json({
     generatedAt: new Date().toISOString(),
     branch,
     period,
     branches,
+    documents,
     fees: {
       rows: feesRows,
       totals: {
@@ -203,6 +221,8 @@ export async function getSummary(req, res) {
         target: feeTotalTarget,
         collected: feeTotalCollected,
         due: feeTotalDue,
+        todayCollected: dailyFeeSnapshot.summary.todayCollected,
+        todayCount: dailyFeeSnapshot.summary.todayCount,
         rate: feeTotalTarget > 0 ? Number(((feeTotalCollected / feeTotalTarget) * 100).toFixed(1)) : 0,
         offlinePayments: offlinePayments.length,
         invoices: invoices.length,
@@ -248,4 +268,49 @@ export async function getSummary(req, res) {
       },
     },
   })
+}
+
+export async function getDailyFeeCollection(req, res) {
+  const requestedBranch = String(req.query.branch || 'all')
+  const branch = isBranchScoped(req.user) ? String(req.user.branchId) : requestedBranch
+
+  const [[branchRows], [studentRows], [saRows]] = await Promise.all([
+    db.query("SELECT branch_data FROM admin_branches WHERE id <> 'all'"),
+    db.query('SELECT record_data FROM students'),
+    db.query('SELECT collection_key, record_data FROM student_accounting_collections'),
+  ])
+
+  const branches = branchRows.length > 0
+    ? branchRows.map((row) => {
+        const b = parseAdmissionData(row.branch_data)
+        return { id: String(b.id), name: b.name, shortName: b.shortName || b.name, code: b.code }
+      })
+    : adminBranches.filter((b) => b.id !== 'all')
+
+  const allStudents = studentRows.map((r) => parseAdmissionData(r.record_data))
+  const saMap = Object.fromEntries(saRows.map((r) => [r.collection_key, parseAdmissionData(r.record_data)]))
+
+  const result = buildDailyFeeCollectionReport({
+    offlinePayments: Array.isArray(saMap.offlinePayments) ? saMap.offlinePayments : [],
+    invoices: Array.isArray(saMap.invoices) ? saMap.invoices : [],
+    paymentTypes: saMap.paymentTypes,
+    feesGroups: saMap.feesGroups,
+    feesTypes: saMap.feesTypes,
+    students: allStudents,
+    branches,
+    filters: {
+      branch,
+      date: req.query.date ? String(req.query.date) : '',
+      from: req.query.from ? String(req.query.from) : '',
+      to: req.query.to ? String(req.query.to) : '',
+      className: req.query.className ? String(req.query.className) : 'all',
+      paymentMode: req.query.paymentMode ? String(req.query.paymentMode) : 'all',
+      feesGroupId: req.query.feesGroupId ? String(req.query.feesGroupId) : 'all',
+      feesTypeId: req.query.feesTypeId ? String(req.query.feesTypeId) : 'all',
+      status: req.query.status ? String(req.query.status) : 'all',
+      search: req.query.search ? String(req.query.search) : '',
+    },
+  })
+
+  return res.json(result)
 }

@@ -4,6 +4,7 @@ import 'package:flutter_screenutil/flutter_screenutil.dart';
 import 'package:google_fonts/google_fonts.dart';
 import 'package:jhschool/state/app_state.dart';
 import 'package:jhschool/widgets/notification_sheet.dart';
+import 'package:jhschool/widgets/qr_barcode_widgets.dart';
 
 enum DayStatus {
   inactive,
@@ -54,6 +55,13 @@ class _AttendanceScreenState extends State<AttendanceScreen> {
     'leaveDays': 5,
     'percentage': 92.9, // (104 / 112) * 100 = 92.86%
   };
+
+  String _schoolQrCode = '';
+  String _vanBarcode = '';
+  Map<String, dynamic>? _todaySchoolScan;
+  List<Map<String, dynamic>> _todayVanScans = const [];
+  Map<String, dynamic>? _transportAccess;
+  Map<String, dynamic>? _transportAllocation;
 
   // Month-wise detailed data
   final Map<String, Map<String, dynamic>> _monthlyData = {
@@ -373,6 +381,20 @@ class _AttendanceScreenState extends State<AttendanceScreen> {
         }
       });
     } catch (_) {}
+    try {
+      final passData = await state.studentService.fetchMyQrAndBarcodePass();
+      if (!mounted) return;
+      setState(() {
+        _schoolQrCode = (passData['qrCode'] ?? '').toString();
+        _vanBarcode = (passData['vanBarcode'] ?? '').toString();
+        _todaySchoolScan = passData['schoolRecord'] as Map<String, dynamic>?;
+        _todayVanScans = ((passData['vanRecords'] as List?) ?? const [])
+            .whereType<Map<String, dynamic>>()
+            .toList();
+        _transportAccess = passData['transportAccess'] as Map<String, dynamic>?;
+        _transportAllocation = passData['transportAllocation'] as Map<String, dynamic>?;
+      });
+    } catch (_) {}
   }
 
   Future<void> _handleRefresh() async {
@@ -495,6 +517,11 @@ class _AttendanceScreenState extends State<AttendanceScreen> {
 
                       SizedBox(height: 16.h),
 
+                      // 3B. School QR & Van Barcode Digital Pass Card
+                      _buildAttendancePassesCard(),
+
+                      SizedBox(height: 16.h),
+
                       // 4. Semester-Wise Overall Attendance Summary (Entire Semester Calculation)
                       _buildSemesterOverallSummaryCard(),
 
@@ -517,6 +544,203 @@ class _AttendanceScreenState extends State<AttendanceScreen> {
                 ),
               ],
             ),
+          ),
+        ),
+      ),
+    );
+  }
+
+  Widget _buildAttendancePassesCard() {
+    final rawStudentId = (widget.state?.authUser?.studentId ?? '').trim();
+    final fallbackId = rawStudentId.isNotEmpty ? rawStudentId : '1001';
+    final qrCode = _schoolQrCode.isNotEmpty ? _schoolQrCode : 'STU-$fallbackId';
+    final vanBarcode = _vanBarcode.isNotEmpty ? _vanBarcode : 'VAN-$fallbackId';
+    final schoolStatus = _todaySchoolScan?['status']?.toString() ?? 'Ready to Scan';
+    final schoolTime = _todaySchoolScan?['scanTime']?.toString() ?? '';
+    final vanLatest = _todayVanScans.isNotEmpty ? _todayVanScans.first : null;
+    final vanStatus = vanLatest != null
+        ? '${vanLatest['status'] ?? 'Boarded'} (${vanLatest['attendanceType'] ?? 'Pickup'})'
+        : (_transportAllocation != null ? 'Ready to Scan' : 'Not Allocated');
+    final accessStatus = _transportAccess?['accessStatus']?.toString();
+
+    return Container(
+      width: double.infinity,
+      padding: EdgeInsets.all(16.w),
+      decoration: BoxDecoration(
+        color: Colors.white,
+        borderRadius: BorderRadius.circular(22.r),
+        border: Border.all(color: const Color(0xFFE2E8F0)),
+        boxShadow: [
+          BoxShadow(
+            color: const Color(0xFF0F172A).withValues(alpha: 0.04),
+            blurRadius: 12,
+            offset: const Offset(0, 4),
+          ),
+        ],
+      ),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Row(
+            children: [
+              Container(
+                padding: EdgeInsets.all(8.w),
+                decoration: BoxDecoration(
+                  color: const Color(0xFFEFF6FF),
+                  borderRadius: BorderRadius.circular(12.r),
+                ),
+                child: Icon(Icons.badge_rounded, color: const Color(0xFF1D4ED8), size: 20.sp),
+              ),
+              SizedBox(width: 10.w),
+              Expanded(
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Text(
+                      'SCHOOL QR & VAN BARCODE PASS',
+                      style: GoogleFonts.inter(
+                        fontSize: 12.sp,
+                        fontWeight: FontWeight.w900,
+                        letterSpacing: 0.5,
+                        color: const Color(0xFF0F172A),
+                      ),
+                    ),
+                    Text(
+                      'Scan QR at school gate • Scan barcode on school van',
+                      style: GoogleFonts.inter(
+                        fontSize: 11.sp,
+                        color: const Color(0xFF64748B),
+                      ),
+                    ),
+                  ],
+                ),
+              ),
+            ],
+          ),
+          SizedBox(height: 14.h),
+          Row(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Expanded(
+                child: GestureDetector(
+                  onTap: () => _showFullPassDialog(isVan: false, code: qrCode),
+                  child: Container(
+                    padding: EdgeInsets.all(10.w),
+                    decoration: BoxDecoration(
+                      color: const Color(0xFFF0FDF4),
+                      borderRadius: BorderRadius.circular(16.r),
+                      border: Border.all(color: const Color(0xFFBBF7D0)),
+                    ),
+                    child: Column(
+                      children: [
+                        SchoolQrPassWidget(
+                          code: qrCode,
+                          size: 84,
+                          badgeLabel: 'SCHOOL QR',
+                        ),
+                        SizedBox(height: 8.h),
+                        Text(
+                          schoolTime.isNotEmpty ? '$schoolStatus • $schoolTime' : schoolStatus,
+                          textAlign: TextAlign.center,
+                          style: GoogleFonts.inter(
+                            fontSize: 10.5.sp,
+                            fontWeight: FontWeight.w700,
+                            color: const Color(0xFF047857),
+                          ),
+                        ),
+                      ],
+                    ),
+                  ),
+                ),
+              ),
+              SizedBox(width: 10.w),
+              Expanded(
+                child: GestureDetector(
+                  onTap: () => _showFullPassDialog(isVan: true, code: vanBarcode),
+                  child: Container(
+                    padding: EdgeInsets.all(10.w),
+                    decoration: BoxDecoration(
+                      color: const Color(0xFFEEF2FF),
+                      borderRadius: BorderRadius.circular(16.r),
+                      border: Border.all(color: const Color(0xFFC7D2FE)),
+                    ),
+                    child: Column(
+                      children: [
+                        VanBarcodeWidget(
+                          code: vanBarcode,
+                          width: 120,
+                          height: 46,
+                          badgeLabel: 'VAN BARCODE',
+                        ),
+                        SizedBox(height: 8.h),
+                        Text(
+                          accessStatus == 'Blocked' ? 'Transport Blocked' : vanStatus,
+                          textAlign: TextAlign.center,
+                          style: GoogleFonts.inter(
+                            fontSize: 10.5.sp,
+                            fontWeight: FontWeight.w700,
+                            color: accessStatus == 'Blocked'
+                                ? const Color(0xFFB91C1C)
+                                : const Color(0xFF4338CA),
+                          ),
+                        ),
+                      ],
+                    ),
+                  ),
+                ),
+              ),
+            ],
+          ),
+        ],
+      ),
+    );
+  }
+
+  void _showFullPassDialog({required bool isVan, required String code}) {
+    showDialog<void>(
+      context: context,
+      builder: (ctx) => Dialog(
+        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(24.r)),
+        child: Padding(
+          padding: EdgeInsets.all(20.w),
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              Text(
+                isVan ? 'Van / Transport Barcode Pass' : 'School Gate QR Pass',
+                style: GoogleFonts.inter(
+                  fontSize: 16.sp,
+                  fontWeight: FontWeight.w800,
+                  color: const Color(0xFF0F172A),
+                ),
+              ),
+              SizedBox(height: 6.h),
+              Text(
+                isVan
+                    ? 'Show this barcode to the van driver or attendant when boarding or dropping.'
+                    : 'Scan this QR code at the school attendance kiosk.',
+                textAlign: TextAlign.center,
+                style: GoogleFonts.inter(fontSize: 11.5.sp, color: const Color(0xFF64748B)),
+              ),
+              SizedBox(height: 16.h),
+              if (isVan)
+                VanBarcodeWidget(code: code, width: 220, height: 64, badgeLabel: 'VAN BARCODE')
+              else
+                SchoolQrPassWidget(code: code, size: 170, badgeLabel: 'SCHOOL QR'),
+              SizedBox(height: 16.h),
+              SizedBox(
+                width: double.infinity,
+                child: ElevatedButton(
+                  onPressed: () => Navigator.of(ctx).pop(),
+                  style: ElevatedButton.styleFrom(
+                    backgroundColor: const Color(0xFF0F3A78),
+                    foregroundColor: Colors.white,
+                    shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(14.r)),
+                  ),
+                  child: const Text('Close'),
+                ),
+              ),
+            ],
           ),
         ),
       ),
@@ -1126,6 +1350,28 @@ class _AttendanceScreenState extends State<AttendanceScreen> {
                 ),
               ),
             ],
+          ),
+          SizedBox(height: 10.h),
+          SizedBox(
+            width: double.infinity,
+            child: OutlinedButton.icon(
+              onPressed: () => widget.state?.navigate('leave-requests'),
+              icon: Icon(Icons.event_note_rounded, size: 15.sp, color: const Color(0xFF1D4ED8)),
+              label: Text(
+                'Apply / Track Leave Requests',
+                style: GoogleFonts.inter(
+                  fontSize: 11.5.sp,
+                  fontWeight: FontWeight.w700,
+                  color: const Color(0xFF1D4ED8),
+                ),
+              ),
+              style: OutlinedButton.styleFrom(
+                side: const BorderSide(color: Color(0xFFBFDBFE)),
+                backgroundColor: const Color(0xFFEFF6FF),
+                padding: EdgeInsets.symmetric(vertical: 8.h),
+                shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(10.r)),
+              ),
+            ),
           ),
         ],
       ),

@@ -12,7 +12,7 @@ const blank = { admissionNo: '', studentName: '', class: '', section: '', parent
 export function SAOfflinePayments() {
   const { offlinePayments, paymentTypes, feesGroups, feesTypes, allocations, branches, academicYears, classes, sections, students } = useSAStore()
   const toast = useToast()
-  const [filters, setFilters] = useState({ branch: 'All', academicYear: 'All', from: '', to: '', class: 'All', section: 'All', paymentTypeId: 'All', status: 'All', search: '' })
+  const [filters, setFilters] = useState({ branch: 'All', academicYear: 'All', from: '', to: '', class: 'All', section: 'All', paymentTypeId: 'All', feesGroupId: 'All', feesTypeId: 'All', status: 'All', search: '' })
   const [page, setPage] = useState(1)
   const [modal, setModal] = useState({ open: false, editing: null })
   const [view, setView] = useState(null)
@@ -21,7 +21,7 @@ export function SAOfflinePayments() {
   const [confirm, setConfirm] = useState(null)
 
   const setF = (k, v) => { setFilters((f) => ({ ...f, [k]: v })); setPage(1) }
-  const reset = () => { setFilters({ branch: 'All', academicYear: 'All', from: '', to: '', class: 'All', section: 'All', paymentTypeId: 'All', status: 'All', search: '' }); setPage(1) }
+  const reset = () => { setFilters({ branch: 'All', academicYear: 'All', from: '', to: '', class: 'All', section: 'All', paymentTypeId: 'All', feesGroupId: 'All', feesTypeId: 'All', status: 'All', search: '' }); setPage(1) }
   const ptName = (id) => paymentTypes.find((p) => p.id === id)?.name || '—'
   const fgName = (id) => feesGroups.find((g) => g.id === id)?.name || '—'
   const ftName = (id) => feesTypes.find((t) => t.id === id)?.name || '—'
@@ -32,6 +32,8 @@ export function SAOfflinePayments() {
     if (filters.class !== 'All' && p.class !== filters.class) return false
     if (filters.section !== 'All' && p.section !== filters.section) return false
     if (filters.paymentTypeId !== 'All' && p.paymentTypeId !== filters.paymentTypeId) return false
+    if (filters.feesGroupId !== 'All' && p.feesGroupId !== filters.feesGroupId) return false
+    if (filters.feesTypeId !== 'All' && p.feesTypeId !== filters.feesTypeId) return false
     if (filters.status !== 'All' && p.status !== filters.status) return false
     if (filters.from && p.paymentDate < filters.from) return false
     if (filters.to && p.paymentDate > filters.to) return false
@@ -133,6 +135,8 @@ export function SAOfflinePayments() {
             <select className={selectClass} value={filters.class} onChange={(e) => setF('class', e.target.value)}><option value="All">All Classes</option>{classes.map((c) => <option key={c}>{c}</option>)}</select>
             <select className={selectClass} value={filters.section} onChange={(e) => setF('section', e.target.value)}><option value="All">All Sections</option>{sections.map((s) => <option key={s}>{s}</option>)}</select>
             <select className={selectClass} value={filters.paymentTypeId} onChange={(e) => setF('paymentTypeId', e.target.value)}><option value="All">All Payment Types</option>{paymentTypes.map((p) => <option key={p.id} value={p.id}>{p.name}</option>)}</select>
+            <select className={selectClass} value={filters.feesGroupId} onChange={(e) => setF('feesGroupId', e.target.value)}><option value="All">All Fee Groups</option>{feesGroups.map((g) => <option key={g.id} value={g.id}>{g.name}</option>)}</select>
+            <select className={selectClass} value={filters.feesTypeId} onChange={(e) => setF('feesTypeId', e.target.value)}><option value="All">All Fee Types</option>{feesTypes.map((t) => <option key={t.id} value={t.id}>{t.name}</option>)}</select>
             <select className={selectClass} value={filters.status} onChange={(e) => setF('status', e.target.value)}><option value="All">All Status</option><option>Verified</option><option>Pending Verification</option><option>Rejected</option></select>
             <SearchBox value={filters.search} onChange={(v) => setF('search', v)} placeholder="Search receipt, student..." className="xl:col-span-1" />
             <button type="button" onClick={reset} className="rounded-xl border border-slate-200 px-3 py-2 text-xs font-bold text-slate-600 hover:bg-slate-50">Reset Filters</button>

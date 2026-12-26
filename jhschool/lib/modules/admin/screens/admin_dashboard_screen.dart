@@ -36,6 +36,10 @@ class _AdminDashboardScreenState extends State<AdminDashboardScreen>
   String? _loadedBranchId;
   bool _isLoadingSummary = false;
   String? _summaryError;
+  int _expiredDocumentsCount = 0;
+  int _expiringSoonDocumentsCount = 0;
+  List<Map<String, dynamic>> _expiringDocuments = const [];
+  String? _remindingDocId;
 
   @override
   void initState() {
@@ -154,6 +158,9 @@ class _AdminDashboardScreenState extends State<AdminDashboardScreen>
       if (!mounted) return;
       setState(() {
         _isLoadingSummary = false;
+        _expiredDocumentsCount = summary.expiredDocuments;
+        _expiringSoonDocumentsCount = summary.expiringSoonDocuments;
+        _expiringDocuments = summary.expiringDocuments;
         _liveStats = InstitutionAdminStats(
           students: summary.totalStudents,
           studentsTrend: '${summary.activeStudents} active',
@@ -565,6 +572,14 @@ class _AdminDashboardScreenState extends State<AdminDashboardScreen>
                   _animatedEntrance(
                     animation: _chartsAnim,
                     child: _buildDonutAnalyticsRow(context, stats),
+                  ),
+
+                  SizedBox(height: 22.h),
+
+                  // Document Expiry & Follow-Up Section
+                  _animatedEntrance(
+                    animation: _recentAnim,
+                    child: _buildDocumentExpiryFollowUp(context),
                   ),
 
                   SizedBox(height: 22.h),
@@ -1313,6 +1328,7 @@ class _AdminDashboardScreenState extends State<AdminDashboardScreen>
           {'title': 'Office Accounting', 'screen': 'office-accounting', 'icon': Icons.receipt_long_rounded},
           {'title': 'Inventory', 'screen': 'inventory', 'icon': Icons.inventory_2_rounded},
           {'title': 'Card Management', 'screen': 'card-management', 'icon': Icons.credit_card_rounded},
+          {'title': 'Certificates', 'screen': 'certificates', 'icon': Icons.workspace_premium_rounded},
         ],
       },
       {
@@ -2080,6 +2096,372 @@ class _AdminDashboardScreenState extends State<AdminDashboardScreen>
           ),
         ],
       ),
+    );
+  }
+
+  Future<void> _sendDashboardDocReminder(Map<String, dynamic> doc) async {
+    final docId = (doc['id'] ?? '').toString();
+    if (docId.isEmpty || _remindingDocId != null) return;
+    setState(() => _remindingDocId = docId);
+    final messenger = ScaffoldMessenger.of(context);
+    try {
+      await widget.state.adminService.sendDocumentReminder(
+        docId,
+        milestone: (doc['dueMilestone'] ?? '30d').toString(),
+      );
+      if (!mounted) return;
+      messenger.showSnackBar(
+        SnackBar(
+          backgroundColor: const Color(0xFF0F3A78),
+          content: Text('Renewal reminder sent for "${doc['title'] ?? 'Document'}".'),
+        ),
+      );
+    } catch (e) {
+      if (!mounted) return;
+      messenger.showSnackBar(
+        SnackBar(
+          backgroundColor: const Color(0xFFB91C1C),
+          content: Text(e.toString().replaceFirst(RegExp(r'^ApiException\(\d+\):\s*'), '')),
+        ),
+      );
+    } finally {
+      if (mounted) {
+        setState(() => _remindingDocId = null);
+      }
+    }
+  }
+
+  String _formatDocDaysLabel(Map<String, dynamic> doc) {
+    final expiryDate = (doc['expiryDate'] ?? '').toString();
+    if (expiryDate.isEmpty) return 'No expiry';
+    final days = (doc['daysRemaining'] as num?)?.toInt();
+    if (days == null) return expiryDate;
+    if (days < 0) return 'Expired ${days.abs()}d ago';
+    if (days == 0) return 'Expires today';
+    if (days == 1) return 'Expires tomorrow';
+    return '$days days left';
+  }
+
+  Widget _buildDocumentExpiryFollowUp(BuildContext context) {
+    final totalAlerts = _expiredDocumentsCount + _expiringSoonDocumentsCount;
+    final hasExpired = _expiredDocumentsCount > 0;
+    final badgeBg = hasExpired
+        ? const Color(0xFFFEE2E2)
+        : (_expiringSoonDocumentsCount > 0
+            ? const Color(0xFFFEF3C7)
+            : const Color(0xFFDCFCE7));
+    final badgeFg = hasExpired
+        ? const Color(0xFFB91C1C)
+        : (_expiringSoonDocumentsCount > 0
+            ? const Color(0xFFB45309)
+            : const Color(0xFF15803D));
+
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        Row(
+          children: [
+            Expanded(
+              child: Row(
+                children: [
+                  Container(
+                    padding: EdgeInsets.all(5.w),
+                    decoration: BoxDecoration(
+                      color: badgeBg,
+                      borderRadius: BorderRadius.circular(8.r),
+                    ),
+                    child: Icon(
+                      Icons.assignment_late_rounded,
+                      color: badgeFg,
+                      size: 17,
+                    ),
+                  ),
+                  SizedBox(width: 8.w),
+                  Flexible(
+                    child: Text(
+                      'Document Expiry Follow-Up',
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                      style: GoogleFonts.inter(
+                        fontSize: 15.5.sp,
+                        fontWeight: FontWeight.w900,
+                        color: const Color(0xFF0F172A),
+                      ),
+                    ),
+                  ),
+                  SizedBox(width: 8.w),
+                  Container(
+                    padding: EdgeInsets.symmetric(horizontal: 8.w, vertical: 2.h),
+                    decoration: BoxDecoration(
+                      color: badgeBg,
+                      borderRadius: BorderRadius.circular(999),
+                    ),
+                    child: Text(
+                      totalAlerts > 0 ? '$totalAlerts Alerts' : 'All Valid',
+                      style: GoogleFonts.inter(
+                        fontSize: 10.sp,
+                        fontWeight: FontWeight.w800,
+                        color: badgeFg,
+                      ),
+                    ),
+                  ),
+                ],
+              ),
+            ),
+            GestureDetector(
+              onTap: () {
+                HapticFeedback.lightImpact();
+                widget.state.navigate('documents');
+              },
+              child: Text(
+                'Manage >',
+                style: GoogleFonts.inter(
+                  fontSize: 12.sp,
+                  fontWeight: FontWeight.w700,
+                  color: const Color(0xFF1D4ED8),
+                ),
+              ),
+            ),
+          ],
+        ),
+        SizedBox(height: 10.h),
+        Container(
+          padding: EdgeInsets.all(14.w),
+          decoration: BoxDecoration(
+            color: Colors.white,
+            borderRadius: BorderRadius.circular(20.r),
+            border: Border.all(color: const Color(0xFFE2E8F0)),
+            boxShadow: [
+              BoxShadow(
+                color: const Color(0xFF0F172A).withValues(alpha: 0.04),
+                blurRadius: 10,
+                offset: const Offset(0, 3),
+              ),
+            ],
+          ),
+          child: Column(
+            children: [
+              Row(
+                children: [
+                  Expanded(
+                    child: Container(
+                      padding: EdgeInsets.symmetric(horizontal: 10.w, vertical: 8.h),
+                      decoration: BoxDecoration(
+                        color: const Color(0xFFFEF2F2),
+                        borderRadius: BorderRadius.circular(12.r),
+                      ),
+                      child: Row(
+                        children: [
+                          const Icon(Icons.error_outline_rounded, size: 16, color: Color(0xFFDC2626)),
+                          SizedBox(width: 6.w),
+                          Expanded(
+                            child: Text(
+                              '$_expiredDocumentsCount Expired',
+                              maxLines: 1,
+                              overflow: TextOverflow.ellipsis,
+                              style: GoogleFonts.inter(
+                                fontSize: 11.5.sp,
+                                fontWeight: FontWeight.w800,
+                                color: const Color(0xFFB91C1C),
+                              ),
+                            ),
+                          ),
+                        ],
+                      ),
+                    ),
+                  ),
+                  SizedBox(width: 8.w),
+                  Expanded(
+                    child: Container(
+                      padding: EdgeInsets.symmetric(horizontal: 10.w, vertical: 8.h),
+                      decoration: BoxDecoration(
+                        color: const Color(0xFFFFFBEB),
+                        borderRadius: BorderRadius.circular(12.r),
+                      ),
+                      child: Row(
+                        children: [
+                          const Icon(Icons.schedule_rounded, size: 16, color: Color(0xFFD97706)),
+                          SizedBox(width: 6.w),
+                          Expanded(
+                            child: Text(
+                              '$_expiringSoonDocumentsCount Due <=30d',
+                              maxLines: 1,
+                              overflow: TextOverflow.ellipsis,
+                              style: GoogleFonts.inter(
+                                fontSize: 11.5.sp,
+                                fontWeight: FontWeight.w800,
+                                color: const Color(0xFFB45309),
+                              ),
+                            ),
+                          ),
+                        ],
+                      ),
+                    ),
+                  ),
+                ],
+              ),
+              SizedBox(height: 12.h),
+              if (_expiringDocuments.isEmpty)
+                InkWell(
+                  onTap: () => widget.state.navigate('documents'),
+                  borderRadius: BorderRadius.circular(12.r),
+                  child: Container(
+                    width: double.infinity,
+                    padding: EdgeInsets.symmetric(horizontal: 12.w, vertical: 12.h),
+                    decoration: BoxDecoration(
+                      color: const Color(0xFFF8FAFC),
+                      borderRadius: BorderRadius.circular(12.r),
+                    ),
+                    child: Row(
+                      children: [
+                        const Icon(Icons.verified_rounded, color: Color(0xFF16A34A), size: 20),
+                        SizedBox(width: 10.w),
+                        Expanded(
+                          child: Text(
+                            'No expired or soon-to-expire documents found. Tap to manage certificates.',
+                            style: GoogleFonts.inter(
+                              fontSize: 11.5.sp,
+                              fontWeight: FontWeight.w600,
+                              color: const Color(0xFF475569),
+                            ),
+                          ),
+                        ),
+                      ],
+                    ),
+                  ),
+                )
+              else
+                Column(
+                  children: List.generate(math.min(5, _expiringDocuments.length), (idx) {
+                    final doc = _expiringDocuments[idx];
+                    final isLast = idx == math.min(5, _expiringDocuments.length) - 1;
+                    final expStatus = (doc['expiryStatus'] ?? '').toString();
+                    final isExpired = expStatus == 'Expired';
+                    final is1Day = expStatus == 'Expiring in 1 Day';
+                    final pillBg = isExpired || is1Day
+                        ? const Color(0xFFFEE2E2)
+                        : (expStatus == 'Expiring in 1 Week'
+                            ? const Color(0xFFFEF3C7)
+                            : const Color(0xFFDBEAFE));
+                    final pillFg = isExpired || is1Day
+                        ? const Color(0xFFB91C1C)
+                        : (expStatus == 'Expiring in 1 Week'
+                            ? const Color(0xFFB45309)
+                            : const Color(0xFF1D4ED8));
+                    final isDocSource = (doc['source'] ?? 'documents') == 'documents';
+                    final docId = (doc['id'] ?? '').toString();
+
+                    return Column(
+                      children: [
+                        Row(
+                          crossAxisAlignment: CrossAxisAlignment.start,
+                          children: [
+                            Container(
+                              padding: EdgeInsets.all(7.w),
+                              decoration: BoxDecoration(
+                                color: pillBg,
+                                borderRadius: BorderRadius.circular(10.r),
+                              ),
+                              child: Icon(
+                                isExpired ? Icons.warning_amber_rounded : Icons.description_rounded,
+                                color: pillFg,
+                                size: 17.sp,
+                              ),
+                            ),
+                            SizedBox(width: 10.w),
+                            Expanded(
+                              child: Column(
+                                crossAxisAlignment: CrossAxisAlignment.start,
+                                children: [
+                                  Text(
+                                    (doc['title'] ?? doc['docType'] ?? 'Document').toString(),
+                                    maxLines: 1,
+                                    overflow: TextOverflow.ellipsis,
+                                    style: GoogleFonts.inter(
+                                      fontSize: 12.5.sp,
+                                      fontWeight: FontWeight.w800,
+                                      color: const Color(0xFF0F172A),
+                                    ),
+                                  ),
+                                  SizedBox(height: 2.h),
+                                  Text(
+                                    '${(doc['category'] ?? 'school').toString().toUpperCase()} • ${doc['ownerName'] ?? ''} • Exp ${doc['expiryDate'] ?? ''}',
+                                    maxLines: 1,
+                                    overflow: TextOverflow.ellipsis,
+                                    style: GoogleFonts.inter(
+                                      fontSize: 10.5.sp,
+                                      color: const Color(0xFF64748B),
+                                    ),
+                                  ),
+                                  SizedBox(height: 4.h),
+                                  Container(
+                                    padding: EdgeInsets.symmetric(horizontal: 7.w, vertical: 2.h),
+                                    decoration: BoxDecoration(
+                                      color: pillBg,
+                                      borderRadius: BorderRadius.circular(6.r),
+                                    ),
+                                    child: Text(
+                                      _formatDocDaysLabel(doc),
+                                      style: GoogleFonts.inter(
+                                        fontSize: 10.sp,
+                                        fontWeight: FontWeight.w800,
+                                        color: pillFg,
+                                      ),
+                                    ),
+                                  ),
+                                ],
+                              ),
+                            ),
+                            SizedBox(width: 8.w),
+                            if (isDocSource)
+                              TextButton(
+                                onPressed: _remindingDocId == docId
+                                    ? null
+                                    : () => _sendDashboardDocReminder(doc),
+                                style: TextButton.styleFrom(
+                                  backgroundColor: const Color(0xFFFFFBEB),
+                                  foregroundColor: const Color(0xFFB45309),
+                                  padding: EdgeInsets.symmetric(horizontal: 10.w, vertical: 6.h),
+                                  minimumSize: Size.zero,
+                                  tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+                                  shape: RoundedRectangleBorder(
+                                    borderRadius: BorderRadius.circular(8.r),
+                                  ),
+                                ),
+                                child: Text(
+                                  _remindingDocId == docId ? '...' : 'Remind',
+                                  style: GoogleFonts.inter(fontSize: 11.sp, fontWeight: FontWeight.w700),
+                                ),
+                              )
+                            else
+                              TextButton(
+                                onPressed: () => widget.state.navigate('transport'),
+                                style: TextButton.styleFrom(
+                                  backgroundColor: const Color(0xFFEFF6FF),
+                                  foregroundColor: const Color(0xFF1D4ED8),
+                                  padding: EdgeInsets.symmetric(horizontal: 10.w, vertical: 6.h),
+                                  minimumSize: Size.zero,
+                                  tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+                                  shape: RoundedRectangleBorder(
+                                    borderRadius: BorderRadius.circular(8.r),
+                                  ),
+                                ),
+                                child: Text(
+                                  'Inspect',
+                                  style: GoogleFonts.inter(fontSize: 11.sp, fontWeight: FontWeight.w700),
+                                ),
+                              ),
+                          ],
+                        ),
+                        if (!isLast) const Divider(height: 16, color: Color(0xFFF1F5F9)),
+                      ],
+                    );
+                  }),
+                ),
+            ],
+          ),
+        ),
+      ],
     );
   }
 

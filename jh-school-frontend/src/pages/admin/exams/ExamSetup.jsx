@@ -1,9 +1,9 @@
 import { useEffect, useMemo, useState } from 'react'
 import { useOutletContext } from 'react-router-dom'
-import { BookOpen, Edit, Plus, Trash2, X } from 'lucide-react'
+import { BookOpen, Edit, Eye, EyeOff, Lock, Plus, Trash2, Unlock, X } from 'lucide-react'
 import { examAcademicYears, examSubjectsMaster, termName } from '../../../data/examData'
 import { getClassesForBranch, getSectionsForClass } from '../../../data/examCatalogUtils'
-import { useExamStore, addExamSetup, updateExamSetup, deleteExamSetup } from '../../../data/examStore'
+import { useExamStore, addExamSetup, updateExamSetup, deleteExamSetup, publishReportCards } from '../../../data/examStore'
 import {
   ConfirmDialog, EmptyState, Field, Modal, PageHeader, Panel, Paginator, SearchBox,
   StatusBadge, SummaryCard, ToastHost, inputClass, selectClass, useToast, Pill,
@@ -28,6 +28,9 @@ export function ExamSetup() {
   const [errors,setErrors]=useState({})
   const [confirm,setConfirm]=useState(null)
   const [subjDraft,setSubjDraft]=useState({subject:'',maxMarks:'',passMarks:'',duration:'',examType:'Theory'})
+  const [publishing,setPublishing]=useState(false)
+  const currentUser = outletCtx.currentUser || null
+  const canPublishReports = !currentUser || currentUser.role === 'super_admin' || currentUser.role === 'admin'
 
   useEffect(()=>{ setBranchFilter(selectedBranch) },[selectedBranch])
   useEffect(()=>{setPage(1)},[search,branchFilter,yearFilter,termFilter,classFilter])
@@ -94,6 +97,39 @@ export function ExamSetup() {
   }
   const doDelete=()=>{if(confirm){deleteExamSetup(confirm.id);notify('Exam deleted');setConfirm(null)}}
 
+  const reportCfg = store.reportCardConfig || { enabled: false, mode: 'selected', publishedExamIds: [] }
+  const handleToggleGlobalReportCards = async () => {
+    setPublishing(true)
+    try {
+      const nextEnabled = !reportCfg.enabled
+      const res = await publishReportCards({
+        enabled: nextEnabled,
+        mode: nextEnabled ? 'all' : reportCfg.mode,
+      })
+      notify(res.message || (nextEnabled ? 'Report cards published to parents' : 'Report cards hidden from parents'))
+    } catch (err) {
+      notify(err.message || 'Could not update report card visibility', 'error')
+    } finally {
+      setPublishing(false)
+    }
+  }
+
+  const handleToggleExamPublish = async (exam) => {
+    setPublishing(true)
+    try {
+      const currentlyVisible = Boolean(reportCfg.enabled && exam.reportCardPublished !== false && (reportCfg.mode === 'all' || reportCfg.publishedExamIds?.includes(exam.id) || exam.reportCardPublished === true))
+      const res = await publishReportCards({
+        examId: exam.id,
+        examPublished: !currentlyVisible,
+      })
+      notify(res.message || (!currentlyVisible ? `Published ${exam.examName} report card` : `Hidden ${exam.examName} report card`))
+    } catch (err) {
+      notify(err.message || 'Could not toggle exam report card', 'error')
+    } finally {
+      setPublishing(false)
+    }
+  }
+
   const termOptionsForForm = store.examTerms.filter(t=>!form.branchId || t.branchId===form.branchId)
   const filterClassOpts = getClassesForBranch(store, branchFilter)
   const formClassOpts = getClassesForBranch(store, form.branchId)
@@ -105,6 +141,38 @@ export function ExamSetup() {
       <PageHeader icon={BookOpen} title="Exam Setup" subtitle="Create and configure examinations with subject marks">
         <button onClick={openAdd} className="inline-flex items-center gap-2 rounded-xl bg-emerald-800 px-4 py-2.5 text-xs font-semibold text-white hover:bg-emerald-900"><Plus className="h-4 w-4"/>Add Exam</button>
       </PageHeader>
+
+      <div className={`rounded-2xl border p-4 flex flex-col sm:flex-row sm:items-center justify-between gap-3 ${reportCfg.enabled ? 'border-emerald-200 bg-emerald-50/70' : 'border-amber-200 bg-amber-50/70'}`}>
+        <div className="flex items-start gap-3">
+          <div className={`flex h-9 w-9 shrink-0 items-center justify-center rounded-xl ${reportCfg.enabled ? 'bg-emerald-600 text-white' : 'bg-amber-600 text-white'}`}>
+            {reportCfg.enabled ? <Unlock className="h-4 w-4" /> : <Lock className="h-4 w-4" />}
+          </div>
+          <div>
+            <div className="flex items-center gap-2 flex-wrap">
+              <h3 className="text-xs font-bold text-slate-900">Parent &amp; Student Report Card Portal</h3>
+              <span className={`rounded-full px-2 py-0.5 text-[10px] font-bold ${reportCfg.enabled ? 'bg-emerald-100 text-emerald-800' : 'bg-amber-100 text-amber-800'}`}>
+                {reportCfg.enabled ? 'Published to Parents' : 'Hidden from Parents'}
+              </span>
+            </div>
+            <p className="text-[11px] text-slate-600 mt-0.5">
+              {reportCfg.enabled
+                ? 'Parents and students can view report cards for published exams below.'
+                : 'Report cards are currently locked. Parents cannot view marks until Admin enables publishing.'}
+            </p>
+          </div>
+        </div>
+        {canPublishReports && (
+          <button
+            type="button"
+            disabled={publishing}
+            onClick={handleToggleGlobalReportCards}
+            className={`inline-flex items-center gap-1.5 rounded-xl px-4 py-2 text-xs font-bold text-white shadow-xs transition-colors disabled:opacity-60 ${reportCfg.enabled ? 'bg-slate-800 hover:bg-slate-900' : 'bg-emerald-700 hover:bg-emerald-800'}`}
+          >
+            {reportCfg.enabled ? <EyeOff className="h-3.5 w-3.5" /> : <Eye className="h-3.5 w-3.5" />}
+            {publishing ? 'Updating...' : (reportCfg.enabled ? 'Hide All Report Cards' : 'Publish All to Parents')}
+          </button>
+        )}
+      </div>
 
       <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
         <SummaryCard label="Total Exams" value={store.examSetups.length} icon={BookOpen} tone="emerald" />
@@ -126,11 +194,13 @@ export function ExamSetup() {
         <div className="overflow-x-auto">
           <table className="w-full text-left text-xs min-w-[1000px]">
             <thead className="bg-slate-50 text-slate-600 border-b border-slate-200"><tr>
-              <th className="p-3">Exam Name</th><th className="p-3">Exam Term</th><th className="p-3">Academic Year</th><th className="p-3">Class</th><th className="p-3">Subjects</th><th className="p-3">Status</th><th className="p-3 text-right">Actions</th>
+              <th className="p-3">Exam Name</th><th className="p-3">Exam Term</th><th className="p-3">Academic Year</th><th className="p-3">Class</th><th className="p-3">Subjects</th><th className="p-3">Status</th><th className="p-3">Parent Portal</th><th className="p-3 text-right">Actions</th>
             </tr></thead>
             <tbody className="divide-y divide-slate-100">
-              {paged.length===0 && <tr><td colSpan={7}><EmptyState title="No exams found" message="Create an exam using Exam Setup." /></td></tr>}
-              {paged.map(e=>(
+              {paged.length===0 && <tr><td colSpan={8}><EmptyState title="No exams found" message="Create an exam using Exam Setup." /></td></tr>}
+              {paged.map(e=>{
+                const isExamPublished = Boolean(reportCfg.enabled && (reportCfg.mode === 'all' ? e.reportCardPublished !== false : (e.reportCardPublished === true || reportCfg.publishedExamIds?.includes(e.id))))
+                return (
                 <tr key={e.id} className="hover:bg-slate-50/70">
                   <td className="p-3 font-semibold text-slate-900">{e.examName}<div className="text-[10px] text-slate-500">{bname(e.branchId)}</div></td>
                   <td className="p-3">{termName(e.examTermId, store.examTerms)}</td>
@@ -138,12 +208,29 @@ export function ExamSetup() {
                   <td className="p-3">{e.className}{e.section?` - ${e.section}`:''}</td>
                   <td className="p-3"><div className="flex flex-wrap gap-1">{(e.subjects||[]).map(s=><Pill key={s.subject} tone="blue">{s.subject}</Pill>)}</div></td>
                   <td className="p-3"><StatusBadge status={e.status} /></td>
+                  <td className="p-3">
+                    {canPublishReports ? (
+                      <button
+                        type="button"
+                        disabled={publishing}
+                        onClick={() => handleToggleExamPublish(e)}
+                        className={`inline-flex items-center gap-1 rounded-full px-2.5 py-1 text-[10.5px] font-bold border transition-colors ${isExamPublished ? 'bg-emerald-50 text-emerald-700 border-emerald-200 hover:bg-emerald-100' : 'bg-amber-50 text-amber-800 border-amber-200 hover:bg-amber-100'}`}
+                      >
+                        {isExamPublished ? <Unlock className="h-3 w-3" /> : <Lock className="h-3 w-3" />}
+                        {isExamPublished ? 'Published' : 'Hidden'}
+                      </button>
+                    ) : (
+                      <span className={`inline-flex items-center gap-1 rounded-full px-2.5 py-1 text-[10.5px] font-bold ${isExamPublished ? 'bg-emerald-50 text-emerald-700' : 'bg-slate-100 text-slate-600'}`}>
+                        {isExamPublished ? 'Published' : 'Hidden'}
+                      </span>
+                    )}
+                  </td>
                   <td className="p-3"><div className="flex justify-end gap-1">
                     <button onClick={()=>openEdit(e)} className="p-1.5 rounded-lg hover:bg-slate-100 text-blue-700"><Edit className="h-4 w-4"/></button>
                     <button onClick={()=>setConfirm(e)} className="p-1.5 rounded-lg hover:bg-rose-50 text-rose-600"><Trash2 className="h-4 w-4"/></button>
                   </div></td>
                 </tr>
-              ))}
+              )})}
             </tbody>
           </table>
         </div>

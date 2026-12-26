@@ -8,6 +8,7 @@ import parentsRoutes from './parentsRoutes.js'
 import eventsRoutes from './eventsRoutes.js'
 import employeesRoutes from './employeesRoutes.js'
 import idCardsRoutes from './idCardsRoutes.js'
+import certificatesRoutes from './certificatesRoutes.js'
 import academicRoutes from './academicRoutes.js'
 import arabicRoutes from './arabicRoutes.js'
 import homeworkRoutes from './homeworkRoutes.js'
@@ -25,6 +26,7 @@ import incidentsRoutes from './incidentsRoutes.js'
 import propertyMaintenanceRoutes from './propertyMaintenanceRoutes.js'
 import staffAdmissionsRoutes from './staffAdmissionsRoutes.js'
 import salaryRoutes from './salaryRoutes.js'
+import leaveRoutes from './leaveRoutes.js'
 
 const apiRouter = Router()
 
@@ -47,6 +49,7 @@ apiRouter.use(parentsRoutes)
 apiRouter.use(eventsRoutes)
 apiRouter.use(employeesRoutes)
 apiRouter.use(idCardsRoutes)
+apiRouter.use(certificatesRoutes)
 apiRouter.use(academicRoutes)
 apiRouter.use(arabicRoutes)
 apiRouter.use(homeworkRoutes)
@@ -64,5 +67,6 @@ apiRouter.use(incidentsRoutes)
 apiRouter.use(propertyMaintenanceRoutes)
 apiRouter.use(staffAdmissionsRoutes)
 apiRouter.use(salaryRoutes)
+apiRouter.use(leaveRoutes)
 
 export default apiRouter

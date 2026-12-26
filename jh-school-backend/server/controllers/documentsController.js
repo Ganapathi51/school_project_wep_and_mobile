@@ -5,6 +5,7 @@ import { checkBranchAccess } from '../middleware/auth.js'
 import { parseAdmissionData, validBranchId } from '../utils/helpers.js'
 import { createNotificationRecord } from './notificationsController.js'
 import {
+  buildDocumentExpirySnapshot,
   buildExpiryReminderMessage,
   dispatchDueSchoolDocumentReminders,
   evaluateDocumentExpiry,
@@ -231,19 +232,12 @@ export async function getDocumentsSummary(req, res) {
     : (req.query.branch && req.query.branch !== 'all' ? String(req.query.branch) : 'all')
 
   await dispatchDueSchoolDocumentReminders({ executor: db, branchId: scopeBranch })
-
-  const sql = scopeBranch !== 'all'
-    ? "SELECT id, title, expiry_date FROM documents WHERE category = 'school' AND expiry_date <> '' AND branch_id = ?"
-    : "SELECT id, title, expiry_date FROM documents WHERE category = 'school' AND expiry_date <> ''"
-  const [rows] = await db.query(sql, scopeBranch !== 'all' ? [scopeBranch] : [])
-  let expired = 0
-  let dueSoon = 0
-  for (const row of rows) {
-    const ev = evaluateDocumentExpiry(row.expiry_date)
-    if (ev.expiryStatus === 'Expired') expired += 1
-    else if (ev.dueMilestone) dueSoon += 1
-  }
-  return res.json({ expired, dueSoon, totalAlerts: expired + dueSoon })
+  const snapshot = await buildDocumentExpirySnapshot({
+    executor: db,
+    branchId: scopeBranch,
+    limit: 25,
+  })
+  return res.json(snapshot)
 }
 
 export async function downloadDocumentFile(req, res) {

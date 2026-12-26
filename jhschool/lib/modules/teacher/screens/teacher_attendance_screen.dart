@@ -52,6 +52,8 @@ class _TeacherAttendanceScreenState extends State<TeacherAttendanceScreen> {
   List<Map<String, dynamic>> _apiStudents = const [];
   bool _isLoading = false;
   bool _isSaving = false;
+  Map<String, dynamic>? _entryWindow;
+  String? _pendingApprovalNotice;
 
   @override
   void initState() {
@@ -117,6 +119,9 @@ class _TeacherAttendanceScreenState extends State<TeacherAttendanceScreen> {
       if (!mounted) return;
       setState(() {
         _apiStudents = scopedStudents;
+        if (boot.entryWindows['student'] is Map<String, dynamic>) {
+          _entryWindow = boot.entryWindows['student'] as Map<String, dynamic>;
+        }
         if (comboSet.isNotEmpty) {
           _classList
             ..clear()
@@ -125,6 +130,7 @@ class _TeacherAttendanceScreenState extends State<TeacherAttendanceScreen> {
         }
       });
       await _loadRecordsForSelection();
+      await _refreshWindowStatus();
     } catch (_) {
       if (mounted) setState(() => _isLoading = false);
     }
@@ -209,6 +215,19 @@ class _TeacherAttendanceScreenState extends State<TeacherAttendanceScreen> {
     super.dispose();
   }
 
+  Future<void> _refreshWindowStatus() async {
+    final state = widget.state;
+    if (state == null || !state.hasApiSession) return;
+    try {
+      final dateStr = DateFormat('yyyy-MM-dd').format(_selectedDate);
+      final data = await state.teacherService.fetchAttendanceWindowStatus(date: dateStr);
+      final windows = (data['windows'] as Map<String, dynamic>?) ?? const {};
+      if (mounted && windows['student'] is Map<String, dynamic>) {
+        setState(() => _entryWindow = windows['student'] as Map<String, dynamic>);
+      }
+    } catch (_) {}
+  }
+
   Future<void> _markByRollOrQr() async {
     final raw = _quickCodeController.text.trim();
     if (raw.isEmpty) return;
@@ -234,6 +253,7 @@ class _TeacherAttendanceScreenState extends State<TeacherAttendanceScreen> {
         );
         final rec = (res['record'] as Map<String, dynamic>?) ?? const {};
         final matchedId = (rec['key'] ?? rec['personId'] ?? '').toString();
+        final reqApproval = res['requiresApproval'] == true;
         if (!mounted) return;
         setState(() {
           for (final s in _students) {
@@ -241,9 +261,17 @@ class _TeacherAttendanceScreenState extends State<TeacherAttendanceScreen> {
               s.status = 'P';
             }
           }
+          if (reqApproval) {
+            _pendingApprovalNotice = (res['message'] ?? 'Submitted for Principal approval.').toString();
+          }
           _quickCodeController.clear();
         });
-        _showSnackBar('Marked ${rec['name'] ?? raw} Present (${rec['attendanceMode'] ?? 'Roll / QR'})');
+        _showSnackBar(
+          reqApproval
+              ? (res['message'] ?? 'Window closed. Submitted for Principal approval.').toString()
+              : 'Marked ${rec['name'] ?? raw} Present (${rec['attendanceMode'] ?? 'Roll / QR'})',
+          isWarning: reqApproval,
+        );
         return;
       } catch (e) {
         if (!mounted) return;
@@ -316,8 +344,12 @@ class _TeacherAttendanceScreenState extends State<TeacherAttendanceScreen> {
       },
     );
     if (picked != null && mounted) {
-      setState(() => _selectedDate = picked);
+      setState(() {
+        _selectedDate = picked;
+        _pendingApprovalNotice = null;
+      });
       _loadRecordsForSelection();
+      _refreshWindowStatus();
     }
   }
 
@@ -415,14 +447,27 @@ class _TeacherAttendanceScreenState extends State<TeacherAttendanceScreen> {
                   'status': _apiStatus(s.status),
                 })
             .toList();
-        await state.teacherService.saveAttendanceRecords(
+        final res = await state.teacherService.submitAttendanceRecords(
           date: dateStr,
           branchId: state.activeBranchId,
           contextKey: _selectedClass,
           rows: rows,
         );
         if (!mounted) return;
-        setState(() => _isSaving = false);
+        final reqApproval = res['requiresApproval'] == true;
+        setState(() {
+          _isSaving = false;
+          if (reqApproval) {
+            _pendingApprovalNotice = (res['message'] ?? 'Entry window closed. Sent for Principal approval.').toString();
+          }
+        });
+        if (reqApproval) {
+          _showSnackBar(
+            (res['message'] ?? 'Attendance submitted for Principal approval.').toString(),
+            isWarning: true,
+          );
+          return;
+        }
       } catch (e) {
         if (!mounted) return;
         setState(() => _isSaving = false);
@@ -441,12 +486,12 @@ class _TeacherAttendanceScreenState extends State<TeacherAttendanceScreen> {
     _showSnackBar('Attendance for $_selectedClass submitted successfully!');
   }
 
-  void _showSnackBar(String msg) {
+  void _showSnackBar(String msg, {bool isWarning = false}) {
     ScaffoldMessenger.of(context).showSnackBar(
       SnackBar(
         content: Text(msg),
         behavior: SnackBarBehavior.floating,
-        backgroundColor: const Color(0xFF16A34A),
+        backgroundColor: isWarning ? const Color(0xFFD97706) : const Color(0xFF16A34A),
       ),
     );
   }
@@ -482,6 +527,11 @@ class _TeacherAttendanceScreenState extends State<TeacherAttendanceScreen> {
 
                   // 4 Summary Metrics (Total, Present, Absent, Rate)
                   _buildMetricsRow(),
+
+                  if (_entryWindow != null || _pendingApprovalNotice != null) ...[
+                    SizedBox(height: 10.h),
+                    _buildWindowStatusBanner(),
+                  ],
 
                   SizedBox(height: 12.h),
 
@@ -654,6 +704,65 @@ class _TeacherAttendanceScreenState extends State<TeacherAttendanceScreen> {
   // -------------------------------------------------------------
   // TOP ROYAL BLUE HERO HEADER
   // -------------------------------------------------------------
+  Widget _buildWindowStatusBanner() {
+    final w = _entryWindow ?? const <String, dynamic>{};
+    final requiresApproval = w['requiresApproval'] == true || _pendingApprovalNotice != null;
+    final winMin = w['windowMinutes'] ?? 10;
+    final startTime = (w['startTime'] ?? '07:30').toString();
+    final cutoff = (w['cutoffTime'] ?? '07:40').toString();
+    final headline = _pendingApprovalNotice != null
+        ? 'Pending Principal Approval'
+        : (requiresApproval
+            ? 'Entry Window Closed (After $cutoff)'
+            : 'Entry Window Open ($winMin min after $startTime)');
+    final sub = _pendingApprovalNotice ??
+        (requiresApproval
+            ? 'Submissions after the $winMin-minute window are queued for Principal approval.'
+            : 'You can mark and save attendance directly until $cutoff.');
+    return Container(
+      padding: EdgeInsets.symmetric(horizontal: 12.w, vertical: 10.h),
+      decoration: BoxDecoration(
+        color: requiresApproval ? const Color(0xFFFFFBEB) : const Color(0xFFECFDF5),
+        borderRadius: BorderRadius.circular(14.r),
+        border: Border.all(
+          color: requiresApproval ? const Color(0xFFFDE68A) : const Color(0xFFA7F3D0),
+        ),
+      ),
+      child: Row(
+        children: [
+          Icon(
+            requiresApproval ? Icons.verified_user_outlined : Icons.schedule_rounded,
+            color: requiresApproval ? const Color(0xFFD97706) : const Color(0xFF059669),
+            size: 20.sp,
+          ),
+          SizedBox(width: 10.w),
+          Expanded(
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Text(
+                  headline,
+                  style: GoogleFonts.inter(
+                    fontSize: 12.sp,
+                    fontWeight: FontWeight.w800,
+                    color: const Color(0xFF0F172A),
+                  ),
+                ),
+                Text(
+                  sub,
+                  style: GoogleFonts.inter(
+                    fontSize: 10.5.sp,
+                    color: const Color(0xFF475569),
+                  ),
+                ),
+              ],
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+
   Widget _buildHeroHeader() {
     return Container(
       decoration: const BoxDecoration(

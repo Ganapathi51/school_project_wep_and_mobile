@@ -64,3 +64,56 @@ export default function QrPassVisual({ code, size = 112 }) {
     </div>
   )
 }
+
+export function BarcodeVisual({ code, height = 54, width = 220 }) {
+  const bars = useMemo(() => {
+    const safe = String(code || 'VAN-0001')
+    // Start guard: narrow-space-narrow-space-narrow-space
+    const modules = [1, 0, 1, 1, 0, 1, 0]
+    let checksum = 0
+    for (let i = 0; i < safe.length; i++) {
+      const ch = safe.charCodeAt(i)
+      checksum = (checksum + (i + 1) * ch) % 103
+      for (let b = 0; b < 7; b++) {
+        const bit = ((ch >> (b % 6)) + i + b) & 1
+        modules.push(bit === 1 ? 1 : 0)
+        if (b % 3 === 1) modules.push(0)
+      }
+    }
+    // Checksum + Stop guard
+    for (let b = 0; b < 6; b++) {
+      modules.push(((checksum >> b) & 1) ? 1 : 0)
+    }
+    modules.push(1, 1, 0, 1, 0, 1, 1)
+
+    const rects = []
+    let x = 2
+    for (let idx = 0; idx < modules.length; idx++) {
+      if (modules[idx] === 1) {
+        rects.push({ x, w: 1 })
+      }
+      x += 1
+    }
+    return { rects, totalWidth: x + 2 }
+  }, [code])
+
+  return (
+    <div className="inline-flex flex-col items-center gap-1.5 rounded-2xl border border-slate-200 bg-white px-4 py-3 shadow-sm">
+      <svg
+        width={width}
+        height={height}
+        viewBox={`0 0 ${bars.totalWidth} 32`}
+        preserveAspectRatio="none"
+        role="img"
+        aria-label={`Van Barcode ${code}`}
+        className="rounded bg-white"
+      >
+        <rect x="0" y="0" width={bars.totalWidth} height="32" fill="#ffffff" />
+        {bars.rects.map((bar) => (
+          <rect key={bar.x} x={bar.x} y="2" width={bar.w} height="28" fill="#0f172a" />
+        ))}
+      </svg>
+      <span className="font-mono text-[11px] font-bold tracking-widest text-slate-700">{code}</span>
+    </div>
+  )
+}

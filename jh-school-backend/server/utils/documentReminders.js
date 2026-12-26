@@ -186,3 +186,169 @@ export async function dispatchDueSchoolDocumentReminders({ executor = db, branch
   }
   return dispatched
 }
+
+export async function buildDocumentExpirySnapshot({
+  executor = db,
+  branchId = 'all',
+  limit = 20,
+  referenceDate = new Date(),
+} = {}) {
+  const scopeBranch = branchId && branchId !== 'all' ? String(branchId) : 'all'
+
+  let branchNameById = new Map()
+  try {
+    const [branchRows] = await executor.query(
+      "SELECT id, branch_data FROM admin_branches WHERE id <> 'all'",
+    )
+    for (const r of branchRows) {
+      let b = {}
+      try {
+        b = typeof r.branch_data === 'string' ? JSON.parse(r.branch_data) : (r.branch_data || {})
+      } catch {
+        b = {}
+      }
+      branchNameById.set(String(r.id), String(b.shortName || b.name || `Branch ${r.id}`))
+    }
+  } catch {
+    branchNameById = new Map()
+  }
+
+  const docSql =
+    scopeBranch !== 'all'
+      ? `SELECT id, category, branch_id, owner_id, owner_name, doc_type, title, document_number, expiry_date, status
+         FROM documents WHERE expiry_date <> '' AND branch_id = ?`
+      : `SELECT id, category, branch_id, owner_id, owner_name, doc_type, title, document_number, expiry_date, status
+         FROM documents WHERE expiry_date <> ''`
+  const [docRows] = await executor.query(docSql, scopeBranch !== 'all' ? [scopeBranch] : [])
+
+  const alerts = []
+  for (const row of docRows) {
+    const ev = evaluateDocumentExpiry(row.expiry_date, referenceDate)
+    if (!ev.hasExpiry) continue
+    if (ev.expiryStatus !== 'Expired' && !ev.dueMilestone) continue
+
+    const bId = String(row.branch_id || '1')
+    alerts.push({
+      id: String(row.id),
+      source: 'documents',
+      category: String(row.category || 'school'),
+      branchId: bId,
+      branchName: branchNameById.get(bId) || `Campus ${bId}`,
+      ownerId: String(row.owner_id || ''),
+      ownerName: String(row.owner_name || 'School Administration'),
+      docType: String(row.doc_type || ''),
+      title: String(row.title || row.doc_type || 'Document'),
+      documentNumber: String(row.document_number || ''),
+      expiryDate: String(row.expiry_date || ''),
+      daysRemaining: ev.daysRemaining,
+      expiryStatus: ev.expiryStatus,
+      dueMilestone: ev.dueMilestone,
+      urgencyTone: ev.urgencyTone,
+      needsRenewal: ev.needsRenewal,
+      status: ev.expiryStatus === 'Expired' ? 'Expired' : ev.expiryStatus,
+    })
+  }
+
+  // Also check any persisted transport vehicle/driver certificate expiry dates
+  try {
+    const [trRows] = await executor.query(
+      "SELECT collection_key, record_data FROM transport_collections WHERE collection_key IN ('vehicles', 'drivers')",
+    )
+    const parseJson = (v) => {
+      try {
+        return typeof v === 'string' ? JSON.parse(v) : v
+      } catch {
+        return null
+      }
+    }
+    const trMap = Object.fromEntries(trRows.map((r) => [r.collection_key, parseJson(r.record_data)]))
+    const vehicles = Array.isArray(trMap.vehicles) ? trMap.vehicles : []
+    const drivers = Array.isArray(trMap.drivers) ? trMap.drivers : []
+
+    const vehicleFields = [
+      ['insuranceExpiryDate', 'Vehicle Insurance'],
+      ['fitnessExpiryDate', 'Vehicle Fitness Certificate'],
+      ['permitExpiryDate', 'Route Permit'],
+      ['pollutionCertificateExpiryDate', 'Pollution (PUC) Certificate'],
+      ['taxExpiryDate', 'Road Tax'],
+    ]
+    for (const v of vehicles) {
+      const bId = String(v.branchId || '1')
+      if (scopeBranch !== 'all' && bId !== scopeBranch) continue
+      const vehicleLabel = String(v.vehicleNo || v.registrationNo || v.id || 'School Vehicle')
+      for (const [field, label] of vehicleFields) {
+        const ymd = String(v[field] || '').trim()
+        if (!ymd) continue
+        const ev = evaluateDocumentExpiry(ymd, referenceDate)
+        if (!ev.hasExpiry || (ev.expiryStatus !== 'Expired' && !ev.dueMilestone)) continue
+        alerts.push({
+          id: `TR-VEH-${v.id || vehicleLabel}-${field}`,
+          source: 'transport',
+          category: 'transport',
+          branchId: bId,
+          branchName: branchNameById.get(bId) || `Campus ${bId}`,
+          ownerId: String(v.id || ''),
+          ownerName: vehicleLabel,
+          docType: label,
+          title: `${vehicleLabel} • ${label}`,
+          documentNumber: String(v.registrationNo || ''),
+          expiryDate: ymd,
+          daysRemaining: ev.daysRemaining,
+          expiryStatus: ev.expiryStatus,
+          dueMilestone: ev.dueMilestone,
+          urgencyTone: ev.urgencyTone,
+          needsRenewal: ev.needsRenewal,
+          status: ev.expiryStatus === 'Expired' ? 'Expired' : ev.expiryStatus,
+        })
+      }
+    }
+    for (const d of drivers) {
+      const bId = String(d.branchId || '1')
+      if (scopeBranch !== 'all' && bId !== scopeBranch) continue
+      const ymd = String(d.licenceExpiryDate || '').trim()
+      if (!ymd) continue
+      const ev = evaluateDocumentExpiry(ymd, referenceDate)
+      if (!ev.hasExpiry || (ev.expiryStatus !== 'Expired' && !ev.dueMilestone)) continue
+      const driverName = String(d.name || d.id || 'Driver')
+      alerts.push({
+        id: `TR-DRV-${d.id || driverName}`,
+        source: 'transport',
+        category: 'transport',
+        branchId: bId,
+        branchName: branchNameById.get(bId) || `Campus ${bId}`,
+        ownerId: String(d.id || ''),
+        ownerName: driverName,
+        docType: 'Driver Licence',
+        title: `${driverName} • Driving Licence`,
+        documentNumber: String(d.licenceNo || ''),
+        expiryDate: ymd,
+        daysRemaining: ev.daysRemaining,
+        expiryStatus: ev.expiryStatus,
+        dueMilestone: ev.dueMilestone,
+        urgencyTone: ev.urgencyTone,
+        needsRenewal: ev.needsRenewal,
+        status: ev.expiryStatus === 'Expired' ? 'Expired' : ev.expiryStatus,
+      })
+    }
+  } catch {
+    // Ignore transport lookup errors so document summary still succeeds.
+  }
+
+  alerts.sort((a, b) => (a.daysRemaining ?? 9999) - (b.daysRemaining ?? 9999))
+
+  const expired = alerts.filter((item) => item.expiryStatus === 'Expired').length
+  const expiring1Day = alerts.filter((item) => item.expiryStatus === 'Expiring in 1 Day').length
+  const expiring1Week = alerts.filter((item) => item.expiryStatus === 'Expiring in 1 Week').length
+  const expiring1Month = alerts.filter((item) => item.expiryStatus === 'Expiring in 1 Month').length
+  const dueSoon = expiring1Day + expiring1Week + expiring1Month
+
+  return {
+    expired,
+    expiring1Day,
+    expiring1Week,
+    expiring1Month,
+    dueSoon,
+    totalAlerts: expired + dueSoon,
+    items: limit > 0 ? alerts.slice(0, limit) : alerts,
+  }
+}

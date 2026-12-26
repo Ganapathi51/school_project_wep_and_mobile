@@ -74,6 +74,10 @@ class _AdminExamMasterScreenState extends State<AdminExamMasterScreen> {
       if (!mounted) return;
       final setups = ((boot['examSetups'] as List?) ?? const []).whereType<Map<String, dynamic>>().toList();
       final terms = ((boot['examTerms'] as List?) ?? const []).whereType<Map<String, dynamic>>().toList();
+      final cfg = (boot['reportCardConfig'] as Map<String, dynamic>?) ?? const {};
+      final bool globalEnabled = cfg['enabled'] == true || boot['reportCardPublished'] == true;
+      final String mode = (cfg['mode'] ?? 'selected').toString();
+      final pubIds = ((cfg['publishedExamIds'] as List?) ?? const []).map((e) => e.toString()).toSet();
       final source = setups.isNotEmpty ? setups : terms;
       if (source.isEmpty) return;
 
@@ -82,21 +86,55 @@ class _AdminExamMasterScreenState extends State<AdminExamMasterScreen> {
       setState(() {
         _exams = source.asMap().entries.map((entry) {
           final ex = entry.value;
+          final exId = (ex['id'] ?? '').toString();
           final subList = (ex['subjects'] as List?) ?? const [];
+          final isReportPublished = globalEnabled &&
+              (mode == 'all'
+                  ? ex['reportCardPublished'] != false
+                  : (ex['reportCardPublished'] == true || pubIds.contains(exId)));
           return <String, dynamic>{
+            'id': exId,
+            'isSetup': setups.isNotEmpty,
+            'reportCardPublished': isReportPublished,
             'name': (ex['examName'] ?? ex['name'] ?? 'Examination').toString(),
             'term': termNames[(ex['examTermId'] ?? '').toString()] ?? (ex['academicYear'] ?? 'Term').toString(),
             'classes': (ex['className'] ?? 'All Classes').toString(),
             'startDate': (ex['startDate'] ?? '-').toString(),
             'endDate': (ex['endDate'] ?? '-').toString(),
             'status': (ex['status'] ?? 'Active').toString(),
-            'hallTickets': 'Ready',
+            'hallTickets': isReportPublished ? 'Report Card Published' : 'Report Card Hidden',
             'subjects': subList.isNotEmpty ? subList.length : 5,
             'color': palette[entry.key % palette.length],
           };
         }).toList();
       });
     } catch (_) {}
+  }
+
+  Future<void> _toggleExamReportCardPublish(Map<String, dynamic> ex) async {
+    final exId = (ex['id'] ?? '').toString();
+    if (exId.isEmpty || ex['isSetup'] != true || !widget.state.hasApiSession) return;
+    final nextPub = ex['reportCardPublished'] != true;
+    try {
+      final res = await widget.state.adminService.publishReportCards(
+        examId: exId,
+        examPublished: nextPub,
+      );
+      if (!mounted) return;
+      await _loadLiveExams();
+      if (!mounted) return;
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(
+          content: Text((res['message'] ?? (nextPub ? 'Report card published!' : 'Report card hidden.')).toString()),
+          behavior: SnackBarBehavior.floating,
+        ),
+      );
+    } catch (e) {
+      if (!mounted) return;
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(content: Text('Could not update report card visibility: $e'), behavior: SnackBarBehavior.floating),
+      );
+    }
   }
 
   @override
@@ -335,30 +373,55 @@ class _AdminExamMasterScreenState extends State<AdminExamMasterScreen> {
                   ),
                 ),
                 SizedBox(width: 8.w),
-                Row(
-                  children: [
-                    Icon(Icons.badge_rounded, size: 13.sp, color: const Color(0xFF059669)),
-                    SizedBox(width: 4.w),
-                    Text(ex['hallTickets'], style: GoogleFonts.inter(fontSize: 11.sp, fontWeight: FontWeight.w700, color: const Color(0xFF059669))),
-                  ],
+                Flexible(
+                  child: Row(
+                    mainAxisSize: MainAxisSize.min,
+                    children: [
+                      Icon(Icons.badge_rounded, size: 13.sp, color: const Color(0xFF059669)),
+                      SizedBox(width: 4.w),
+                      Flexible(
+                        child: Text(
+                          ex['hallTickets'],
+                          maxLines: 1,
+                          overflow: TextOverflow.ellipsis,
+                          style: GoogleFonts.inter(fontSize: 11.sp, fontWeight: FontWeight.w700, color: const Color(0xFF059669)),
+                        ),
+                      ),
+                    ],
+                  ),
                 ),
               ],
             ),
           ),
           SizedBox(height: 10.h),
-          Row(
-            mainAxisAlignment: MainAxisAlignment.end,
+          Wrap(
+            alignment: WrapAlignment.end,
+            spacing: 8.w,
+            runSpacing: 6.h,
             children: [
-              OutlinedButton(
+              OutlinedButton.icon(
                 style: OutlinedButton.styleFrom(
                   padding: EdgeInsets.symmetric(horizontal: 10.w, vertical: 5.h),
-                  side: const BorderSide(color: Color(0xFFCBD5E1)),
+                  side: BorderSide(
+                    color: ex['reportCardPublished'] == true ? const Color(0xFF059669) : const Color(0xFFD97706),
+                  ),
                   shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(8.r)),
                 ),
-                onPressed: () {},
-                child: Text('Timetable', style: GoogleFonts.inter(fontSize: 11.sp, fontWeight: FontWeight.w700, color: const Color(0xFF475569))),
+                onPressed: () => _toggleExamReportCardPublish(ex),
+                icon: Icon(
+                  ex['reportCardPublished'] == true ? Icons.lock_open_rounded : Icons.publish_rounded,
+                  size: 14.sp,
+                  color: ex['reportCardPublished'] == true ? const Color(0xFF059669) : const Color(0xFFD97706),
+                ),
+                label: Text(
+                  ex['reportCardPublished'] == true ? 'Published' : 'Publish Report',
+                  style: GoogleFonts.inter(
+                    fontSize: 11.sp,
+                    fontWeight: FontWeight.w700,
+                    color: ex['reportCardPublished'] == true ? const Color(0xFF059669) : const Color(0xFFD97706),
+                  ),
+                ),
               ),
-              SizedBox(width: 8.w),
               ElevatedButton.icon(
                 style: ElevatedButton.styleFrom(
                   backgroundColor: const Color(0xFF1D4ED8),

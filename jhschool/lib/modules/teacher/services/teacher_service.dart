@@ -6,11 +6,13 @@ class TeacherAttendanceBootstrap {
   final List<String> classes;
   final List<String> sections;
   final List<Map<String, dynamic>> students;
+  final Map<String, dynamic> entryWindows;
 
   const TeacherAttendanceBootstrap({
     required this.classes,
     required this.sections,
     required this.students,
+    this.entryWindows = const {},
   });
 }
 
@@ -130,10 +132,12 @@ class TeacherService {
     final students = ((data['students'] as List?) ?? const [])
         .whereType<Map<String, dynamic>>()
         .toList();
+    final entryWindows = (data['entryWindows'] as Map<String, dynamic>?) ?? const {};
     return TeacherAttendanceBootstrap(
       classes: classes,
       sections: sections,
       students: students,
+      entryWindows: entryWindows,
     );
   }
 
@@ -160,18 +164,42 @@ class TeacherService {
     required String contextKey,
     required List<Map<String, dynamic>> rows,
   }) async {
+    final data = await submitAttendanceRecords(
+      date: date,
+      branchId: branchId,
+      contextKey: contextKey,
+      rows: rows,
+    );
+    return (data['saved'] as num?)?.toInt() ?? rows.length;
+  }
+
+  Future<Map<String, dynamic>> submitAttendanceRecords({
+    required String date,
+    required String branchId,
+    required String contextKey,
+    required List<Map<String, dynamic>> rows,
+    String type = 'student',
+  }) async {
     final safeBranch = branchId == 'all' ? '1' : branchId;
-    final data = await _client.put(
+    return _client.put(
       '/attendance/records',
       body: {
-        'type': 'student',
+        'type': type,
         'date': date,
         'branchId': safeBranch,
         'contextKey': contextKey,
         'rows': rows,
       },
     );
-    return (data['saved'] as num?)?.toInt() ?? rows.length;
+  }
+
+  Future<Map<String, dynamic>> fetchAttendanceWindowStatus({String? date}) async {
+    return _client.get(
+      '/attendance/window-status',
+      query: {
+        if (date != null && date.isNotEmpty) 'date': date,
+      },
+    );
   }
 
   Future<Map<String, dynamic>> markAttendanceByIdentifier({
@@ -198,6 +226,62 @@ class TeacherService {
         'qrCode': ?qrCode,
         'status': status,
         'attendanceMode': ?attendanceMode,
+      },
+    );
+  }
+
+  Future<Map<String, dynamic>> fetchQrBootstrap() async {
+    return _client.get('/qr-attendance/bootstrap');
+  }
+
+  Future<List<Map<String, dynamic>>> fetchQrRecords({
+    required String type,
+    required String date,
+  }) async {
+    final data = await _client.get(
+      '/qr-attendance/records',
+      query: {'type': type, 'date': date},
+    );
+    return ((data['records'] as List?) ?? const [])
+        .whereType<Map<String, dynamic>>()
+        .toList();
+  }
+
+  Future<Map<String, dynamic>> fetchExamBootstrap() async {
+    return _client.get('/exam/bootstrap');
+  }
+
+  Future<Map<String, dynamic>> fetchTeacherAttendanceSummary() async {
+    return _client.get('/attendance/teacher-summary');
+  }
+
+  Future<Map<String, dynamic>> scanQrOrBarcode({
+    required String type,
+    required String date,
+    String? personId,
+    String? identifier,
+    String? qrCode,
+    String? barcode,
+    String? attendanceType,
+    String? status,
+    String? attendanceMode,
+    String? branchId,
+    Map<String, dynamic>? payload,
+  }) async {
+    return _client.post(
+      '/qr-attendance/scan',
+      body: {
+        'type': type,
+        'date': date,
+        'personId': ?personId,
+        'identifier': ?identifier,
+        'qrCode': ?qrCode,
+        'barcode': ?barcode,
+        'attendanceType': ?attendanceType,
+        'status': ?status,
+        'attendanceMode': ?attendanceMode,
+        'branchId': ?branchId,
+        'payload': ?payload,
       },
     );
   }

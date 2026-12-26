@@ -547,21 +547,70 @@ export function StudentDetailsModal({ studentId, initialStudent = null, onClose,
                       <SectionHeading
                         icon={Award}
                         title="Examination Marks"
-                        badge={`Avg ${sections.exams.averagePercentage}%`}
+                        badge={sections.exams.reportCardPublished === false ? 'Unpublished' : `Avg ${sections.exams.averagePercentage}%`}
                       />
+                      {sections.exams.reportCardPublished === false && (
+                        <div className="mb-2.5 rounded-xl border border-amber-200 bg-amber-50 px-3 py-2 text-xs font-medium text-amber-800">
+                          {sections.exams.publishMessage || 'Report cards are currently hidden from parents & students until published by Admin.'}
+                        </div>
+                      )}
+                      {sections.exams.latestExam && (
+                        <div className="mb-2.5 flex flex-wrap items-center justify-between gap-2 rounded-xl border border-slate-200 bg-slate-50 px-3 py-2 text-xs">
+                          <div>
+                            <span className="font-semibold text-slate-500">Latest Exam: </span>
+                            <span className="font-bold text-slate-900">
+                              {sections.exams.latestExam.examName} ({sections.exams.latestExam.percentage}%)
+                            </span>
+                          </div>
+                          {sections.exams.previousExam ? (
+                            <div className="flex items-center gap-1.5">
+                              <span className="text-slate-500">
+                                Prev ({sections.exams.previousExam.examName}):{' '}
+                                <strong className="text-slate-800">{sections.exams.previousExam.percentage}%</strong>
+                              </span>
+                              {(() => {
+                                const d = Number((sections.exams.latestExam.percentage - sections.exams.previousExam.percentage).toFixed(1))
+                                return (
+                                  <span className={`rounded px-1.5 py-0.5 text-[10px] font-bold ${d > 0 ? 'bg-emerald-100 text-emerald-800' : d < 0 ? 'bg-rose-100 text-rose-700' : 'bg-slate-200 text-slate-700'}`}>
+                                    {d > 0 ? `+${d}%` : `${d}%`}
+                                  </span>
+                                )
+                              })()}
+                            </div>
+                          ) : (
+                            <span className="text-[11px] text-slate-400">No previous exam for comparison</span>
+                          )}
+                        </div>
+                      )}
                       {sections.exams.marks?.length > 0 ? (
                         <div className="divide-y divide-slate-100 rounded-xl border border-slate-200 overflow-hidden">
-                          {sections.exams.marks.map((m) => (
-                            <div key={m.id} className="flex items-center justify-between px-3.5 py-2.5 text-xs bg-white">
-                              <div>
-                                <p className="font-bold text-slate-900">{m.subjectName}</p>
-                                <p className="text-[11px] text-slate-500">{m.examName}{m.examDate ? ` • ${m.examDate}` : ''}</p>
+                          {sections.exams.marks.map((m) => {
+                            const pct = m.percentage ?? (m.maxMarks > 0 ? Number(((m.obtainedMarks / m.maxMarks) * 100).toFixed(1)) : 0)
+                            return (
+                              <div key={m.id} className="flex items-center justify-between gap-3 px-3.5 py-2.5 text-xs bg-white">
+                                <div>
+                                  <p className="font-bold text-slate-900">{m.subjectName}</p>
+                                  <p className="text-[11px] text-slate-500">
+                                    {m.examName}{m.examDate ? ` • ${m.examDate}` : ''}
+                                    {m.previousPercentage != null ? ` • Prev (${m.previousExamName}): ${m.previousPercentage}%` : ''}
+                                  </p>
+                                </div>
+                                <div className="flex items-center gap-2 shrink-0">
+                                  {m.percentageDelta != null && (
+                                    <span className={`rounded px-1.5 py-0.5 text-[10px] font-bold ${m.percentageDelta > 0 ? 'bg-emerald-50 text-emerald-700' : m.percentageDelta < 0 ? 'bg-rose-50 text-rose-700' : 'bg-slate-100 text-slate-600'}`}>
+                                      {m.percentageDelta > 0 ? `+${m.percentageDelta}%` : `${m.percentageDelta}%`}
+                                    </span>
+                                  )}
+                                  <span className="rounded bg-blue-50 px-2 py-0.5 font-mono font-bold text-blue-800">
+                                    {pct}%
+                                  </span>
+                                  <span className="font-mono font-semibold text-slate-600">
+                                    ({m.obtainedMarks}/{m.maxMarks})
+                                  </span>
+                                </div>
                               </div>
-                              <span className="font-mono font-bold text-emerald-800">
-                                {m.obtainedMarks} / {m.maxMarks}
-                              </span>
-                            </div>
-                          ))}
+                            )
+                          })}
                         </div>
                       ) : (
                         <p className="text-xs text-slate-500">No exam marks recorded yet.</p>

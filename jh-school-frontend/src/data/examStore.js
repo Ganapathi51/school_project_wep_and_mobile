@@ -20,6 +20,9 @@ let state = {
   marksEntries: [],
   gradeRanges: [...defaultGradeRanges],
   students: [],
+  reportCardConfig: { enabled: false, mode: 'selected', publishedExamIds: [], updatedAt: '', updatedBy: '' },
+  reportCardPublished: false,
+  unpublishedExamCount: 0,
   loaded: false,
   syncError: '',
 }
@@ -105,6 +108,9 @@ export async function loadExamStore({ force = false } = {}) {
         marksEntries: Array.isArray(data.marksEntries) ? data.marksEntries : state.marksEntries,
         gradeRanges: Array.isArray(data.gradeRanges) ? data.gradeRanges : state.gradeRanges,
         students: Array.isArray(data.students) ? data.students : state.students,
+        reportCardConfig: data.reportCardConfig && typeof data.reportCardConfig === 'object' ? data.reportCardConfig : state.reportCardConfig,
+        reportCardPublished: typeof data.reportCardPublished === 'boolean' ? data.reportCardPublished : state.reportCardPublished,
+        unpublishedExamCount: typeof data.unpublishedExamCount === 'number' ? data.unpublishedExamCount : state.unpublishedExamCount,
         loaded: true,
         syncError: '',
       }
@@ -271,3 +277,26 @@ export function deleteMarksEntry(id){ update(s=>({...s, marksEntries:s.marksEntr
 export function addGradeRange(payload){ const item={id:uid('GR'),...payload}; update(s=>({...s, gradeRanges:[item,...s.gradeRanges]})); return item }
 export function updateGradeRange(id,payload){ update(s=>({...s, gradeRanges:s.gradeRanges.map(g=>g.id===id?{...g,...payload}:g)})) }
 export function deleteGradeRange(id){ update(s=>({...s, gradeRanges:s.gradeRanges.filter(g=>g.id!==id)})) }
+
+// Report Card Publish Control (Admin / Super Admin only)
+export async function publishReportCards(payload) {
+  const response = await fetch('/api/exam/report-cards/publish', {
+    method: 'PUT',
+    headers: { 'Content-Type': 'application/json' },
+    credentials: 'include',
+    body: JSON.stringify(payload || {}),
+  })
+  const data = await parseJsonResponse(response, 'Could not update report card visibility.')
+  if (!response.ok) {
+    throw new Error(data.message || 'Could not update report card visibility.')
+  }
+  state = {
+    ...state,
+    reportCardConfig: data.reportCardConfig || state.reportCardConfig,
+    reportCardPublished: typeof data.reportCardPublished === 'boolean' ? data.reportCardPublished : Boolean(data.reportCardConfig?.enabled),
+    examSetups: Array.isArray(data.examSetups) ? data.examSetups : state.examSetups,
+    syncError: '',
+  }
+  emit()
+  return data
+}

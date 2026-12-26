@@ -26,6 +26,7 @@ import { AdminStaffDuties } from './pages/admin/AdminStaffDuties'
 import { AdminCardTemplates } from './pages/admin/AdminCardTemplates'
 import { AdminStudentIdCards } from './pages/admin/AdminStudentIdCards'
 import { AdminEmployeeIdCards } from './pages/admin/AdminEmployeeIdCards'
+import { AdminCertificates } from './pages/admin/AdminCertificates'
 import { ControlClasses } from './pages/admin/academic/ControlClasses'
 import { AssignClassTeacher } from './pages/admin/academic/AssignClassTeacher'
 import { SubjectManagement } from './pages/admin/academic/SubjectManagement'
@@ -66,6 +67,7 @@ import { Events } from './pages/admin/events/Events'
 import { Activities } from './pages/admin/daily-activities/Activities'
 import { AdminIncidents } from './pages/admin/AdminIncidents'
 import { AdminPropertyMaintenance } from './pages/admin/AdminPropertyMaintenance'
+import { AdminLeaveRequests } from './pages/admin/AdminLeaveRequests'
 import { ActivityReport } from './pages/admin/daily-activities/ActivityReport'
 import { ActivityMonthlyReport } from './pages/admin/daily-activities/ActivityMonthlyReport'
 import { DailyActivitiesSettings } from './pages/admin/daily-activities/DailyActivitiesSettings'
@@ -127,6 +129,10 @@ export default function App() {
         <Route path="cards" element={<AdminCardTemplates />} />
         <Route path="cards/students" element={<AdminStudentIdCards />} />
         <Route path="cards/employees" element={<AdminEmployeeIdCards />} />
+        <Route path="certificates" element={<AdminCertificates initialTab="templates" />} />
+        <Route path="certificates/designer" element={<AdminCertificates initialTab="designer" />} />
+        <Route path="certificates/issue" element={<AdminCertificates initialTab="issue" />} />
+        <Route path="certificates/issued" element={<AdminCertificates initialTab="issued" />} />
         <Route path="academics" element={<Navigate to="/admin/academics/control-classes" replace />} />
         <Route path="academics/control-classes" element={<ControlClasses />} />
         <Route path="academics/assign-teacher" element={<AssignClassTeacher />} />
@@ -182,6 +188,7 @@ export default function App() {
         <Route path="daily-activities/settings" element={<DailyActivitiesSettings />} />
         <Route path="incidents" element={<AdminIncidents />} />
         <Route path="property-maintenance" element={<AdminPropertyMaintenance />} />
+        <Route path="leave-requests" element={<AdminLeaveRequests />} />
         <Route path="transport" element={<AdminTransport />} />
         <Route path="transport/route-master" element={<RouteMaster />} />
         <Route path="transport/vehicle-master" element={<VehicleMaster />} />

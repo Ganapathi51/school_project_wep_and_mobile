@@ -7,6 +7,7 @@ import 'screens/admin_academic_screen.dart';
 import 'screens/admin_admission_screen.dart';
 import 'screens/admin_attendance_screen.dart';
 import 'screens/admin_card_management_screen.dart';
+import 'screens/admin_certificates_screen.dart';
 import 'screens/admin_daily_activities_screen.dart';
 import 'screens/admin_dashboard_screen.dart';
 import 'screens/admin_documents_screen.dart';
@@ -17,6 +18,7 @@ import 'screens/admin_fees_finance_screen.dart';
 import 'screens/admin_homework_screen.dart';
 import 'screens/admin_incidents_screen.dart';
 import 'screens/admin_property_maintenance_screen.dart';
+import 'package:jhschool/modules/shared/screens/leave_management_screen.dart';
 import 'screens/admin_staff_admission_screen.dart';
 import 'screens/admin_staff_salary_screen.dart';
 import 'screens/admin_inventory_screen.dart';
@@ -51,6 +53,7 @@ class AdminRouter {
     'teachers',
     'teacher',
     'card-management',
+    'certificates',
     'academic',
     'subjects',
     'homework',
@@ -68,6 +71,8 @@ class AdminRouter {
     'staff-salary',
     'attendance',
     'qr-attendance',
+    'leave-requests',
+    'leave',
     'events',
     'student-accounting',
     'office-accounting',
@@ -118,6 +123,8 @@ class AdminRouter {
         return AdminTeachersScreen(state: state);
       case 'card-management':
         return AdminCardManagementScreen(state: state);
+      case 'certificates':
+        return AdminCertificatesScreen(state: state);
       case 'academic':
       case 'subjects':
         return AdminAcademicScreen(state: state);
@@ -147,6 +154,9 @@ class AdminRouter {
         return AdminStaffSalaryScreen(state: state);
       case 'attendance':
         return AdminAttendanceScreen(state: state);
+      case 'leave-requests':
+      case 'leave':
+        return LeaveManagementScreen(state: state);
       case 'qr-attendance':
         return AdminQrAttendanceScreen(state: state);
       case 'events':

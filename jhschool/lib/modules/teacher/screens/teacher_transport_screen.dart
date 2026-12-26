@@ -5,8 +5,10 @@ import 'package:flutter_screenutil/flutter_screenutil.dart';
 import 'package:google_fonts/google_fonts.dart';
 import 'package:jhschool/state/app_state.dart';
 import 'package:jhschool/widgets/notification_sheet.dart';
+import 'package:jhschool/widgets/qr_barcode_widgets.dart';
 
 class BusRouteInfo {
+  final String? routeId;
   final String busNo;
   final String routeName;
   final String vehicleNo;
@@ -20,6 +22,7 @@ class BusRouteInfo {
   final List<String> stops;
 
   BusRouteInfo({
+    this.routeId,
     required this.busNo,
     required this.routeName,
     required this.vehicleNo,
@@ -45,6 +48,11 @@ class TeacherTransportScreen extends StatefulWidget {
 
 class _TeacherTransportScreenState extends State<TeacherTransportScreen> {
   bool _isLiveLoaded = false;
+  String _vanScanType = 'Pickup';
+  bool _isScanningBarcode = false;
+  final TextEditingController _barcodeCtrl = TextEditingController();
+  List<Map<String, dynamic>> _qrAllocations = const [];
+  final List<Map<String, String>> _recentBarcodeLogs = [];
   final List<BusRouteInfo> _routes = [
     BusRouteInfo(
       busNo: 'Bus 01',
@@ -108,9 +116,44 @@ class _TeacherTransportScreenState extends State<TeacherTransportScreen> {
     }
   }
 
+  @override
+  void dispose() {
+    _barcodeCtrl.dispose();
+    super.dispose();
+  }
+
+  String get _todayIso {
+    final now = DateTime.now();
+    return '${now.year}-${now.month.toString().padLeft(2, '0')}-${now.day.toString().padLeft(2, '0')}';
+  }
+
   Future<void> _loadTransport() async {
     final state = widget.state;
     if (state == null) return;
+    try {
+      final qrBoot = await state.teacherService.fetchQrBootstrap();
+      final qrRecs = await state.teacherService.fetchQrRecords(
+        type: 'vanbus',
+        date: _todayIso,
+      );
+      if (mounted) {
+        setState(() {
+          _qrAllocations = ((qrBoot['studentAllocations'] as List?) ?? const [])
+              .whereType<Map<String, dynamic>>()
+              .toList();
+          if (qrRecs.isNotEmpty) {
+            _recentBarcodeLogs
+              ..clear()
+              ..addAll(qrRecs.take(5).map((r) => {
+                    'name': (r['name'] ?? r['studentName'] ?? 'Student').toString(),
+                    'code': (r['vanBarcode'] ?? 'VAN-${r['admissionNo'] ?? r['personId'] ?? ''}').toString(),
+                    'status': '${r['status'] ?? 'Boarded'} (${r['attendanceType'] ?? 'Pickup'})',
+                    'time': (r['scanTime'] ?? '').toString(),
+                  }));
+          }
+        });
+      }
+    } catch (_) {}
     try {
       final data = await state.teacherService.fetchTransportBootstrap();
       final branchId = state.activeBranchId;
@@ -149,6 +192,7 @@ class _TeacherTransportScreenState extends State<TeacherTransportScreen> {
             final status = (r['status'] ?? 'Active').toString();
 
             return BusRouteInfo(
+              routeId: rId,
               busNo: 'Bus ${(idx + 1).toString().padLeft(2, '0')}',
               routeName: (r['routeName'] ?? r['name'] ?? 'Route ${idx + 1}').toString(),
               vehicleNo: (veh?['vehicleNo'] ?? veh?['registrationNo'] ?? 'Assigned').toString(),
@@ -196,6 +240,11 @@ class _TeacherTransportScreenState extends State<TeacherTransportScreen> {
 
                       // 4 Summary Metrics Cards
                       _buildMetricsRow(),
+
+                      SizedBox(height: 14.h),
+
+                      // Van Barcode Attendance Scanner Card
+                      _buildVanBarcodeScannerCard(),
 
                       SizedBox(height: 14.h),
 
@@ -611,6 +660,34 @@ class _TeacherTransportScreenState extends State<TeacherTransportScreen> {
                 ),
               ),
               SizedBox(width: 6.w),
+              InkWell(
+                onTap: () => _openRouteBarcodeSheet(r),
+                borderRadius: BorderRadius.circular(10.r),
+                child: Container(
+                  padding: EdgeInsets.symmetric(horizontal: 10.w, vertical: 6.h),
+                  decoration: BoxDecoration(
+                    color: const Color(0xFFEEF2FF),
+                    borderRadius: BorderRadius.circular(10.r),
+                    border: Border.all(color: const Color(0xFFC7D2FE)),
+                  ),
+                  child: Row(
+                    mainAxisSize: MainAxisSize.min,
+                    children: [
+                      Icon(Icons.qr_code_scanner_rounded, color: const Color(0xFF4338CA), size: 15.sp),
+                      SizedBox(width: 4.w),
+                      Text(
+                        'Barcode',
+                        style: GoogleFonts.inter(
+                          fontSize: 10.5.sp,
+                          fontWeight: FontWeight.w800,
+                          color: const Color(0xFF4338CA),
+                        ),
+                      ),
+                    ],
+                  ),
+                ),
+              ),
+              SizedBox(width: 6.w),
               IconButton(
                 padding: EdgeInsets.zero,
                 constraints: const BoxConstraints(),
@@ -663,5 +740,318 @@ class _TeacherTransportScreenState extends State<TeacherTransportScreen> {
         ],
       ),
     ).animate(delay: (index * 35).ms).fadeIn(duration: 250.ms);
+  }
+
+  Future<void> _submitVanBarcodeScan(String rawToken, {Map<String, dynamic>? studentAlloc}) async {
+    final token = rawToken.trim();
+    if (token.isEmpty) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(content: Text('Scan or enter a Van Barcode (e.g. VAN-1001).')),
+      );
+      return;
+    }
+    setState(() => _isScanningBarcode = true);
+    final messenger = ScaffoldMessenger.of(context);
+    final state = widget.state;
+    final expectedStatus = _vanScanType == 'Drop' ? 'Dropped' : 'Boarded';
+
+    if (state != null && state.hasApiSession) {
+      try {
+        final personId = studentAlloc != null
+            ? (studentAlloc['studentId'] ?? studentAlloc['id'] ?? '').toString()
+            : null;
+        final res = await state.teacherService.scanQrOrBarcode(
+          type: 'vanbus',
+          date: _todayIso,
+          personId: (personId != null && personId.isNotEmpty) ? personId : null,
+          barcode: token,
+          identifier: token,
+          attendanceType: _vanScanType,
+          attendanceMode: 'Barcode',
+          status: expectedStatus,
+          branchId: state.activeBranchId,
+        );
+        final rec = (res['record'] as Map<String, dynamic>?) ?? const {};
+        if (!mounted) return;
+        setState(() {
+          _isScanningBarcode = false;
+          _barcodeCtrl.clear();
+          _recentBarcodeLogs.insert(0, {
+            'name': (rec['name'] ?? studentAlloc?['studentName'] ?? token).toString(),
+            'code': (rec['vanBarcode'] ?? token).toString(),
+            'status': '${rec['status'] ?? expectedStatus} ($_vanScanType)',
+            'time': (rec['scanTime'] ?? '').toString(),
+          });
+        });
+        messenger.showSnackBar(
+          SnackBar(
+            backgroundColor: const Color(0xFF4338CA),
+            content: Text('${rec['name'] ?? token} marked ${rec['status'] ?? expectedStatus} via Van Barcode'),
+          ),
+        );
+        return;
+      } catch (e) {
+        if (!mounted) return;
+        setState(() => _isScanningBarcode = false);
+        messenger.showSnackBar(
+          SnackBar(
+            backgroundColor: const Color(0xFFB91C1C),
+            content: Text(e.toString().replaceFirst(RegExp(r'^ApiException\(\d+\):\s*'), '')),
+          ),
+        );
+        return;
+      }
+    }
+
+    setState(() {
+      _isScanningBarcode = false;
+      _barcodeCtrl.clear();
+      _recentBarcodeLogs.insert(0, {
+        'name': (studentAlloc?['studentName'] ?? 'Van Pass ($token)').toString(),
+        'code': token,
+        'status': '$expectedStatus ($_vanScanType)',
+        'time': TimeOfDay.now().format(context),
+      });
+    });
+  }
+
+  Widget _buildVanBarcodeScannerCard() {
+    return Container(
+      width: double.infinity,
+      padding: EdgeInsets.all(14.w),
+      decoration: BoxDecoration(
+        color: Colors.white,
+        borderRadius: BorderRadius.circular(20.r),
+        border: Border.all(color: const Color(0xFFC7D2FE)),
+        boxShadow: [
+          BoxShadow(
+            color: const Color(0xFF4338CA).withValues(alpha: 0.06),
+            blurRadius: 12,
+            offset: const Offset(0, 4),
+          ),
+        ],
+      ),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Row(
+            children: [
+              Container(
+                padding: EdgeInsets.all(8.w),
+                decoration: BoxDecoration(
+                  color: const Color(0xFFEEF2FF),
+                  borderRadius: BorderRadius.circular(12.r),
+                ),
+                child: Icon(Icons.qr_code_scanner_rounded, color: const Color(0xFF4338CA), size: 20.sp),
+              ),
+              SizedBox(width: 10.w),
+              Expanded(
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Text(
+                      'Van Barcode Attendance',
+                      style: GoogleFonts.inter(
+                        fontSize: 14.sp,
+                        fontWeight: FontWeight.w800,
+                        color: const Color(0xFF0F172A),
+                      ),
+                    ),
+                    Text(
+                      'Scan 1D student van barcode pass for Pickup or Drop',
+                      style: GoogleFonts.inter(
+                        fontSize: 11.sp,
+                        color: const Color(0xFF64748B),
+                      ),
+                    ),
+                  ],
+                ),
+              ),
+              Container(
+                padding: EdgeInsets.symmetric(horizontal: 6.w, vertical: 3.h),
+                decoration: BoxDecoration(
+                  color: const Color(0xFFF1F5F9),
+                  borderRadius: BorderRadius.circular(10.r),
+                ),
+                child: Row(
+                  mainAxisSize: MainAxisSize.min,
+                  children: ['Pickup', 'Drop'].map((t) {
+                    final sel = _vanScanType == t;
+                    return GestureDetector(
+                      onTap: () => setState(() => _vanScanType = t),
+                      child: Container(
+                        padding: EdgeInsets.symmetric(horizontal: 8.w, vertical: 4.h),
+                        decoration: BoxDecoration(
+                          color: sel ? const Color(0xFF4338CA) : Colors.transparent,
+                          borderRadius: BorderRadius.circular(8.r),
+                        ),
+                        child: Text(
+                          t,
+                          style: GoogleFonts.inter(
+                            fontSize: 10.5.sp,
+                            fontWeight: FontWeight.w700,
+                            color: sel ? Colors.white : const Color(0xFF475569),
+                          ),
+                        ),
+                      ),
+                    );
+                  }).toList(),
+                ),
+              ),
+            ],
+          ),
+          SizedBox(height: 10.h),
+          Row(
+            children: [
+              Expanded(
+                child: TextField(
+                  controller: _barcodeCtrl,
+                  onSubmitted: (v) => _submitVanBarcodeScan(v),
+                  style: GoogleFonts.inter(fontSize: 12.5.sp),
+                  decoration: InputDecoration(
+                    hintText: 'Scan Van Barcode (VAN-1001) or Adm No...',
+                    isDense: true,
+                    contentPadding: EdgeInsets.symmetric(horizontal: 12.w, vertical: 10.h),
+                    border: OutlineInputBorder(
+                      borderRadius: BorderRadius.circular(12.r),
+                      borderSide: const BorderSide(color: Color(0xFFE2E8F0)),
+                    ),
+                  ),
+                ),
+              ),
+              SizedBox(width: 8.w),
+              ElevatedButton(
+                onPressed: _isScanningBarcode ? null : () => _submitVanBarcodeScan(_barcodeCtrl.text),
+                style: ElevatedButton.styleFrom(
+                  backgroundColor: const Color(0xFF4338CA),
+                  foregroundColor: Colors.white,
+                  padding: EdgeInsets.symmetric(horizontal: 14.w, vertical: 11.h),
+                  shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12.r)),
+                ),
+                child: Text(
+                  _isScanningBarcode ? '...' : 'Scan $_vanScanType',
+                  style: GoogleFonts.inter(fontSize: 11.5.sp, fontWeight: FontWeight.w700),
+                ),
+              ),
+            ],
+          ),
+          if (_recentBarcodeLogs.isNotEmpty) ...[
+            SizedBox(height: 10.h),
+            Wrap(
+              spacing: 6.w,
+              runSpacing: 6.h,
+              children: _recentBarcodeLogs.take(3).map((log) {
+                return Container(
+                  padding: EdgeInsets.symmetric(horizontal: 8.w, vertical: 4.h),
+                  decoration: BoxDecoration(
+                    color: const Color(0xFFF8FAFC),
+                    borderRadius: BorderRadius.circular(8.r),
+                    border: Border.all(color: const Color(0xFFE2E8F0)),
+                  ),
+                  child: Text(
+                    '${log['name']} • ${log['status']} ${log['time']}',
+                    style: GoogleFonts.inter(
+                      fontSize: 10.sp,
+                      fontWeight: FontWeight.w600,
+                      color: const Color(0xFF334155),
+                    ),
+                  ),
+                );
+              }).toList(),
+            ),
+          ],
+        ],
+      ),
+    );
+  }
+
+  void _openRouteBarcodeSheet(BusRouteInfo route) {
+    final routeStudents = _qrAllocations.where((a) {
+      if (route.routeId == null) return true;
+      return (a['routeId'] ?? '').toString() == route.routeId;
+    }).toList();
+
+    showModalBottomSheet(
+      context: context,
+      isScrollControlled: true,
+      backgroundColor: Colors.white,
+      shape: RoundedRectangleBorder(
+        borderRadius: BorderRadius.vertical(top: Radius.circular(24.r)),
+      ),
+      builder: (ctx) => Padding(
+        padding: EdgeInsets.fromLTRB(16.w, 16.h, 16.w, 24.h),
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            Text(
+              '${route.busNo} • Van Barcode Passes',
+              style: GoogleFonts.inter(fontSize: 16.sp, fontWeight: FontWeight.w800),
+            ),
+            SizedBox(height: 4.h),
+            Text(
+              '${route.routeName} (${route.vehicleNo})',
+              style: GoogleFonts.inter(fontSize: 12.sp, color: const Color(0xFF64748B)),
+            ),
+            SizedBox(height: 12.h),
+            if (routeStudents.isEmpty)
+              Center(
+                child: Padding(
+                  padding: EdgeInsets.symmetric(vertical: 12.h),
+                  child: Column(
+                    children: [
+                      const VanBarcodeWidget(code: 'VAN-1001', width: 200, height: 48, badgeLabel: 'SAMPLE VAN PASS'),
+                      SizedBox(height: 8.h),
+                      Text(
+                        'Scan a student Van Barcode above to mark Pickup/Drop.',
+                        style: GoogleFonts.inter(fontSize: 12.sp, color: const Color(0xFF64748B)),
+                      ),
+                    ],
+                  ),
+                ),
+              )
+            else
+              SizedBox(
+                height: 260.h,
+                child: ListView.separated(
+                  itemCount: routeStudents.length,
+                  separatorBuilder: (_, _) => const Divider(height: 12),
+                  itemBuilder: (_, idx) {
+                    final alloc = routeStudents[idx];
+                    final adm = (alloc['admissionNo'] ?? alloc['studentId'] ?? '').toString();
+                    final bc = (alloc['vanBarcode'] ?? 'VAN-$adm').toString();
+                    final name = (alloc['studentName'] ?? 'Student ${idx + 1}').toString();
+                    return Row(
+                      children: [
+                        Expanded(
+                          child: Column(
+                            crossAxisAlignment: CrossAxisAlignment.start,
+                            children: [
+                              Text(name, style: GoogleFonts.inter(fontWeight: FontWeight.w700, fontSize: 13.sp)),
+                              Text(bc, style: GoogleFonts.robotoMono(fontSize: 11.sp, color: const Color(0xFF4338CA))),
+                            ],
+                          ),
+                        ),
+                        ElevatedButton(
+                          onPressed: () {
+                            Navigator.of(ctx).pop();
+                            _submitVanBarcodeScan(bc, studentAlloc: alloc);
+                          },
+                          style: ElevatedButton.styleFrom(
+                            backgroundColor: const Color(0xFF4338CA),
+                            foregroundColor: Colors.white,
+                            padding: EdgeInsets.symmetric(horizontal: 12.w, vertical: 8.h),
+                          ),
+                          child: Text('Scan $_vanScanType', style: const TextStyle(fontSize: 11)),
+                        ),
+                      ],
+                    );
+                  },
+                ),
+              ),
+          ],
+        ),
+      ),
+    );
   }
 }

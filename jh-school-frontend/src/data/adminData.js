@@ -258,13 +258,16 @@ export const fullLiveMenuStructure = [
   },
   {
     id: 'cards',
-    title: 'Card Management',
-    icon: 'CreditCard',
+    title: 'Cards & Certificates',
+    icon: 'Award',
     to: '/admin/cards',
     subLinks: [
       { label: 'ID Card Template', to: '/admin/cards' },
       { label: 'Student ID Card', to: '/admin/cards/students' },
       { label: 'Employee ID Card', to: '/admin/cards/employees' },
+      { label: 'Certificate Templates', to: '/admin/certificates' },
+      { label: 'Issue Certificate', to: '/admin/certificates/issue' },
+      { label: 'Issued Certificates', to: '/admin/certificates/issued' },
     ],
   },
   {
@@ -386,6 +389,13 @@ export const fullLiveMenuStructure = [
       { label: 'Exam', to: '/admin/attendance/exam' },
       { label: 'Van / Bus', to: '/admin/attendance/van-bus' },
     ],
+  },
+  {
+    id: 'leave_requests',
+    title: 'Leave Requests',
+    icon: 'CalendarDays',
+    to: '/admin/leave-requests',
+    subLinks: [],
   },
   {
     id: 'qr_attendance',

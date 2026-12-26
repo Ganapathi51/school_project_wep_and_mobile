@@ -1,11 +1,12 @@
 import { useEffect, useMemo, useRef, useState } from 'react'
 import { useOutletContext } from 'react-router-dom'
-import { ClipboardCheck, Download, Edit2, Printer, Save, X } from 'lucide-react'
+import { ClipboardCheck, Download, Edit2, Lock, Printer, Save, Unlock, X } from 'lucide-react'
 import { examAcademicYears, getGradeForPercentage } from '../../../data/examData'
 import { getClassesForBranch, getSectionsForClass } from '../../../data/examCatalogUtils'
 import {
   bulkCreateMarksEntryRecords,
   createMarksEntryRecord,
+  publishReportCards,
   updateMarksEntryRecord,
   useExamStore,
 } from '../../../data/examStore'
@@ -137,6 +138,46 @@ export function MarkEntries() {
     return map
   }, [store.marksEntries, sel.examId, sel.subject])
 
+  const previousMarkByStudent = useMemo(() => {
+    const map = {}
+    if (!sel.examId || !sel.subject) return map
+    const cleanSubj = String(sel.subject).trim().toLowerCase()
+    const setupMap = new Map((store.examSetups || []).map((ex) => [String(ex.id), ex]))
+    const currentDate = String(sel.examDate || selectedExam?.startDate || '9999-12-31')
+
+    const candidatesByStu = new Map()
+    for (const m of store.marksEntries) {
+      if (String(m.examId) === String(sel.examId)) continue
+      if (String(m.subject || '').trim().toLowerCase() !== cleanSubj) continue
+      const setup = setupMap.get(String(m.examId))
+      const mDate = String(m.examDate || setup?.startDate || '0000-00-00')
+      if (currentDate !== '9999-12-31' && mDate > currentDate) continue
+
+      const subjCfgPrev = Array.isArray(setup?.subjects)
+        ? setup.subjects.find((sb) => String(sb?.subject || '').trim().toLowerCase() === cleanSubj)
+        : null
+      const prevMax = Number(subjCfgPrev?.maxMarks ?? m.maxMarks ?? setup?.maxMarks ?? 100) || 100
+      const prevPct = m.percentage != null ? Number(m.percentage) : Number(((Number(m.obtainedMarks || 0) / prevMax) * 100).toFixed(1))
+
+      const stuKey = String(m.studentId)
+      const existing = candidatesByStu.get(stuKey)
+      if (!existing || mDate >= existing.examDate) {
+        candidatesByStu.set(stuKey, {
+          examId: String(m.examId),
+          examName: String(m.examName || setup?.examName || setup?.name || m.examId),
+          examDate: mDate,
+          obtainedMarks: Number(m.obtainedMarks || 0),
+          maxMarks: prevMax,
+          percentage: prevPct,
+        })
+      }
+    }
+    for (const [stuKey, val] of candidatesByStu.entries()) {
+      map[stuKey] = val
+    }
+    return map
+  }, [store.marksEntries, store.examSetups, sel.examId, sel.subject, sel.examDate, selectedExam])
+
   // Reset editing state when exam/subject/class/section selection changes
   useEffect(() => {
     setErrors({})
@@ -185,12 +226,31 @@ export function MarkEntries() {
     return { entered: true, obtained, pct, grade, pass }
   }
 
-  const enriched = students.map((s) => ({
-    ...s,
-    calc: compute(s.id),
-    row: rows[s.id] || { obtainedMarks: '', remarks: '' },
-    savedMark: savedMarkByStudent[String(s.id)] || null,
-  }))
+  const enriched = students.map((s) => {
+    const calc = compute(s.id)
+    const savedMark = savedMarkByStudent[String(s.id)] || null
+    const prevMark = previousMarkByStudent[String(s.id)] || (
+      savedMark?.previousPercentage != null
+        ? {
+            examName: savedMark.previousExamName || 'Prev Exam',
+            obtainedMarks: savedMark.previousObtainedMarks,
+            maxMarks: savedMark.previousMaxMarks || 100,
+            percentage: Number(savedMark.previousPercentage),
+          }
+        : null
+    )
+    const delta = calc.entered && prevMark
+      ? Number((calc.pct - prevMark.percentage).toFixed(1))
+      : null
+    return {
+      ...s,
+      calc,
+      row: rows[s.id] || { obtainedMarks: '', remarks: '' },
+      savedMark,
+      prevMark,
+      delta,
+    }
+  })
 
   const filtered = enriched.filter((s) => {
     const q = search.trim().toLowerCase()
@@ -214,6 +274,9 @@ export function MarkEntries() {
   const pendingEntries = enriched.length - marksEntered
   const passCount = enriched.filter((s) => s.calc.entered && s.calc.pass === true).length
   const failCount = enriched.filter((s) => s.calc.entered && s.calc.pass === false).length
+  const averagePct = marksEntered > 0
+    ? Number((enriched.filter((s) => s.calc.entered).reduce((sum, s) => sum + s.calc.pct, 0) / marksEntered).toFixed(1))
+    : 0
 
   const pendingUnsavedEntries = useMemo(
     () =>
@@ -482,13 +545,17 @@ export function MarkEntries() {
   const sectionOpts = getSectionsForClass(store, sel.branchId, sel.className)
 
   const marksRowsForExport = () => [
-    ['Admission No', 'Student Name', 'Roll No', 'Max Marks', 'Obtained Marks', 'Grade', 'Result', 'Remarks'],
+    ['Admission No', 'Student Name', 'Roll No', 'Max Marks', 'Obtained Marks', 'Percentage %', 'Previous Exam', 'Prev %', 'Change', 'Grade', 'Result', 'Remarks'],
     ...filtered.map((s) => [
       s.admissionNo,
       s.name,
       s.rollNo,
       maxMarks,
       s.calc.entered ? s.calc.obtained : '',
+      s.calc.entered ? `${s.calc.pct.toFixed(1)}%` : '-',
+      s.prevMark ? s.prevMark.examName : 'No prior exam',
+      s.prevMark ? `${s.prevMark.percentage.toFixed(1)}%` : '-',
+      s.delta != null ? `${s.delta > 0 ? '+' : ''}${s.delta}%` : '-',
       s.calc.entered ? s.calc.grade : '-',
       s.calc.entered ? (s.calc.pass === true ? 'Pass' : s.calc.pass === false ? 'Fail' : '-') : 'Pending',
       s.row.remarks || '',
@@ -518,6 +585,49 @@ export function MarkEntries() {
   return (
     <div className="space-y-5">
       <PageHeader icon={ClipboardCheck} title="Mark Entries" subtitle="Enter and manage student examination marks">
+        {canEditMarks && (
+          <button
+            type="button"
+            onClick={async () => {
+              const cfg = store.reportCardConfig || { enabled: false, mode: 'selected', publishedExamIds: [] }
+              const hasExam = Boolean(sel.examId && selectedExam)
+              const currentlyPublished = hasExam
+                ? Boolean(cfg.enabled && (cfg.mode === 'all' ? selectedExam.reportCardPublished !== false : (selectedExam.reportCardPublished === true || cfg.publishedExamIds?.includes(selectedExam.id))))
+                : Boolean(cfg.enabled)
+              try {
+                const res = await publishReportCards(
+                  hasExam
+                    ? { examId: sel.examId, examPublished: !currentlyPublished }
+                    : { enabled: !cfg.enabled, mode: !cfg.enabled ? 'all' : cfg.mode },
+                )
+                notify(res.message || (!currentlyPublished ? 'Published to parents' : 'Hidden from parents'))
+              } catch (err) {
+                notify(err.message || 'Could not update publish setting', 'error')
+              }
+            }}
+            className={`inline-flex items-center gap-1.5 rounded-xl border px-3 py-2 text-xs font-bold ${
+              (sel.examId && selectedExam
+                ? Boolean(store.reportCardConfig?.enabled && (store.reportCardConfig?.mode === 'all' ? selectedExam.reportCardPublished !== false : (selectedExam.reportCardPublished === true || store.reportCardConfig?.publishedExamIds?.includes(selectedExam.id))))
+                : Boolean(store.reportCardConfig?.enabled))
+                ? 'border-emerald-200 bg-emerald-50 text-emerald-800 hover:bg-emerald-100'
+                : 'border-amber-200 bg-amber-50 text-amber-800 hover:bg-amber-100'
+            }`}
+          >
+            {(sel.examId && selectedExam
+              ? Boolean(store.reportCardConfig?.enabled && (store.reportCardConfig?.mode === 'all' ? selectedExam.reportCardPublished !== false : (selectedExam.reportCardPublished === true || store.reportCardConfig?.publishedExamIds?.includes(selectedExam.id))))
+              : Boolean(store.reportCardConfig?.enabled)) ? (
+              <>
+                <Unlock className="h-3.5 w-3.5" />
+                <span>{sel.examId ? 'Exam Published' : 'Parents Enabled'}</span>
+              </>
+            ) : (
+              <>
+                <Lock className="h-3.5 w-3.5" />
+                <span>{sel.examId ? 'Publish Exam Report' : 'Enable Parent Reports'}</span>
+              </>
+            )}
+          </button>
+        )}
         {ready && (
           <>
             <button
@@ -684,9 +794,10 @@ export function MarkEntries() {
 
       {ready && (
         <>
-          <div className="grid grid-cols-2 md:grid-cols-5 gap-3">
+          <div className="grid grid-cols-2 md:grid-cols-6 gap-3">
             <SummaryCard label="Total Students" value={enriched.length} tone="slate" />
             <SummaryCard label="Marks Entered" value={marksEntered} tone="emerald" />
+            <SummaryCard label="Average Score" value={`${averagePct}%`} tone="blue" />
             <SummaryCard label="Pending Entries" value={pendingEntries} tone="rose" />
             <SummaryCard label="Pass Count" value={passCount} tone="blue" />
             <SummaryCard label="Fail Count" value={failCount} tone="rose" />
@@ -734,6 +845,8 @@ export function MarkEntries() {
                     <th className="p-3">Roll No</th>
                     <th className="p-3">Max Marks</th>
                     <th className="p-3">Obtained Marks</th>
+                    <th className="p-3">Percentage</th>
+                    <th className="p-3">Previous Exam</th>
                     <th className="p-3">Grade</th>
                     <th className="p-3">Result</th>
                     <th className="p-3">Remarks</th>
@@ -743,7 +856,7 @@ export function MarkEntries() {
                 <tbody className="divide-y divide-slate-100">
                   {paged.length === 0 && (
                     <tr>
-                      <td colSpan={10}>
+                      <td colSpan={12}>
                         <EmptyState title="No students found" message="Adjust filters or selection." />
                       </td>
                     </tr>
@@ -783,6 +896,45 @@ export function MarkEntries() {
                             placeholder="-"
                           />
                           {err && <div className="text-[10px] text-rose-600 mt-0.5">{err}</div>}
+                        </td>
+                        <td className="p-3">
+                          {c.entered ? (
+                            <span className="inline-flex rounded-md bg-blue-50 px-2 py-0.5 font-mono text-[11px] font-bold text-blue-800">
+                              {c.pct.toFixed(1)}%
+                            </span>
+                          ) : (
+                            <span className="text-slate-400">-</span>
+                          )}
+                        </td>
+                        <td className="p-3">
+                          {s.prevMark ? (
+                            <div className="space-y-0.5">
+                              <div className="flex items-center gap-1.5">
+                                <span className="font-mono font-bold text-slate-800">
+                                  {s.prevMark.percentage.toFixed(1)}%
+                                </span>
+                                {s.delta != null && (
+                                  <span
+                                    className={
+                                      'rounded px-1.5 py-0.5 text-[10px] font-bold ' +
+                                      (s.delta > 0
+                                        ? 'bg-emerald-50 text-emerald-700'
+                                        : s.delta < 0
+                                          ? 'bg-rose-50 text-rose-700'
+                                          : 'bg-slate-100 text-slate-600')
+                                    }
+                                  >
+                                    {s.delta > 0 ? `+${s.delta}%` : `${s.delta}%`}
+                                  </span>
+                                )}
+                              </div>
+                              <div className="text-[10px] text-slate-500 truncate max-w-[140px]">
+                                {s.prevMark.examName} ({s.prevMark.obtainedMarks}/{s.prevMark.maxMarks})
+                              </div>
+                            </div>
+                          ) : (
+                            <span className="text-[11px] text-slate-400">First exam</span>
+                          )}
                         </td>
                         <td className="p-3 font-semibold">
                           {c.entered ? c.grade : <span className="text-slate-400">-</span>}

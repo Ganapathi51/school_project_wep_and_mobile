@@ -15,7 +15,7 @@ import {
 } from '../../../data/qrAttendanceData'
 import { fetchQrBootstrap, fetchQrRecords, saveQrAttendanceRows, submitQrScan } from '../../../data/qrAttendanceStore'
 import { downloadTableCsv } from '../../../lib/tableExport'
-import QrPassVisual from './QrPassVisual'
+import { BarcodeVisual } from './QrPassVisual'
 
 const PAGE_SIZE = 8
 const todayStr = new Date().toISOString().slice(0, 10)
@@ -69,7 +69,7 @@ export function QrVanBusAttendance() {
       setSavedMap(map)
       setEditedMap({})
     } catch (error) {
-      notify(error.message || 'Unable to load Van/Bus QR records.', 'error')
+      notify(error.message || 'Unable to load Van/Bus barcode records.', 'error')
     }
   }, [notify])
 
@@ -128,6 +128,7 @@ export function QrVanBusAttendance() {
           admissionNo: stu?.admissionNo || alloc.admissionNo || personId,
           rollNo: String(stu?.rollNo || alloc.rollNo || '').trim(),
           qrCode: stu?.qrCode || `STU-${stu?.admissionNo || personId}`,
+          vanBarcode: stu?.vanBarcode || alloc.vanBarcode || `VAN-${stu?.admissionNo || personId}`,
           branchId,
           branchName: branchNameById.get(branchId) || 'Main Campus',
           className: stu?.className || alloc.className || 'Grade 1',
@@ -153,6 +154,7 @@ export function QrVanBusAttendance() {
       key: String(r.id),
       personId: String(r.id),
       qrCode: `STU-${r.admissionNo || r.id}`,
+      vanBarcode: `VAN-${r.admissionNo || r.id}`,
     }))
   }, [applied.attendanceType, applied.date, branchNameById, catalog])
 
@@ -180,7 +182,7 @@ export function QrVanBusAttendance() {
       if (applied.vehicle !== 'all' && String(r.vehicleId) !== String(applied.vehicle)) return false
       if (applied.stoppage !== 'all' && String(r.stoppageId) !== String(applied.stoppage)) return false
       if (applied.status !== 'all' && r.status !== applied.status) return false
-      if (q && ![r.name, r.admissionNo, r.rollNo, r.qrCode, r.routeName, r.vehicleNo, r.stoppageName].some((v) => String(v || '').toLowerCase().includes(q))) return false
+      if (q && ![r.name, r.admissionNo, r.rollNo, r.vanBarcode, r.qrCode, r.routeName, r.vehicleNo, r.stoppageName].some((v) => String(v || '').toLowerCase().includes(q))) return false
       return true
     })
   }, [allRows, applied])
@@ -191,8 +193,8 @@ export function QrVanBusAttendance() {
 
   const summary = useMemo(() => ([
     { label: 'Total Assigned', value: filtered.length, tone: 'slate' },
-    { label: 'Boarded (QR)', value: filtered.filter((r) => r.status === 'Boarded').length, tone: 'blue' },
-    { label: 'Dropped (QR)', value: filtered.filter((r) => r.status === 'Dropped').length, tone: 'emerald' },
+    { label: 'Boarded (Barcode)', value: filtered.filter((r) => r.status === 'Boarded').length, tone: 'blue' },
+    { label: 'Dropped (Barcode)', value: filtered.filter((r) => r.status === 'Dropped').length, tone: 'emerald' },
     { label: 'Pending / Absent', value: filtered.filter((r) => r.status === 'Pending' || r.status === 'Absent').length, tone: 'amber' },
   ]), [filtered])
 
@@ -203,7 +205,7 @@ export function QrVanBusAttendance() {
     if (draft.date !== applied.date) {
       loadRecordsForDate(draft.date)
     }
-    notify('Van / Bus QR Attendance records updated.')
+    notify('Van / Bus Barcode Attendance records updated.')
   }
 
   const handleReset = () => {
@@ -230,12 +232,15 @@ export function QrVanBusAttendance() {
         date: applied.date,
         branchId: targetRow.branchId,
         personId: targetRow.personId,
+        barcode: targetRow.vanBarcode,
         attendanceType: applied.attendanceType,
+        attendanceMode: 'Barcode',
         status: defaultStatus,
         payload: {
           name: targetRow.name,
           admissionNo: targetRow.admissionNo,
           qrCode: targetRow.qrCode,
+          vanBarcode: targetRow.vanBarcode,
           className: targetRow.className,
           section: targetRow.section,
           routeName: targetRow.routeName,
@@ -251,10 +256,10 @@ export function QrVanBusAttendance() {
           delete next[cKey]
           return next
         })
-        notify(`${targetRow.name} (${applied.attendanceType}) marked ${result.record.status} at ${result.record.scanTime}.`)
+        notify(`${targetRow.name} (${applied.attendanceType}) marked ${result.record.status} via Van Barcode at ${result.record.scanTime}.`)
       }
     } catch (error) {
-      notify(error.message || 'Unable to record Van/Bus QR scan.', 'error')
+      notify(error.message || 'Unable to record Van/Bus barcode scan.', 'error')
     } finally {
       setScanning(false)
     }
@@ -264,12 +269,13 @@ export function QrVanBusAttendance() {
     e.preventDefault()
     const query = scanInput.trim().toLowerCase()
     if (!query) {
-      notify('Enter or scan a student QR code, Roll No, or name.', 'warning')
+      notify('Enter or scan a student Van Barcode, Roll No, or name.', 'warning')
       return
     }
     const normRoll = (v) => (/^\d+$/.test(String(v || '').trim()) ? String(Number(String(v).trim())) : String(v || '').trim().toLowerCase())
     const match = allRows.find((r) => (
-      String(r.qrCode || '').toLowerCase() === query
+      String(r.vanBarcode || '').toLowerCase() === query
+      || String(r.qrCode || '').toLowerCase() === query
       || String(r.admissionNo || '').toLowerCase() === query
       || String(r.personId || '').toLowerCase() === query
       || (r.rollNo && (String(r.rollNo).toLowerCase() === query || normRoll(r.rollNo) === normRoll(query)))
@@ -324,9 +330,9 @@ export function QrVanBusAttendance() {
         return next
       })
       setEditedMap({})
-      notify(`Saved ${rowsToSave.length} Van / Bus QR attendance record(s).`)
+      notify(`Saved ${rowsToSave.length} Van / Bus barcode attendance record(s).`)
     } catch (error) {
-      notify(error.message || 'Unable to save Van / Bus QR attendance.', 'error')
+      notify(error.message || 'Unable to save Van / Bus barcode attendance.', 'error')
     } finally {
       setSaving(false)
     }
@@ -337,19 +343,19 @@ export function QrVanBusAttendance() {
       notify('No records available to export.', 'warning')
       return
     }
-    downloadTableCsv(`qr-vanbus-attendance-${applied.date}.csv`, [
-      ['Student Name', 'Admission No', 'QR Code', 'Class', 'Section', 'Route', 'Vehicle No', 'Stoppage', 'Type', 'Scan Time', 'Status'],
-      ...filtered.map((r) => [r.name, r.admissionNo, r.qrCode, r.className, r.section, r.routeName, r.vehicleNo, r.stoppageName, r.attendanceType, r.scanTime, r.status]),
+    downloadTableCsv(`van-barcode-attendance-${applied.date}.csv`, [
+      ['Student Name', 'Admission No', 'Van Barcode', 'Class', 'Section', 'Route', 'Vehicle No', 'Stoppage', 'Type', 'Scan Time', 'Mode', 'Status'],
+      ...filtered.map((r) => [r.name, r.admissionNo, r.vanBarcode, r.className, r.section, r.routeName, r.vehicleNo, r.stoppageName, r.attendanceType, r.scanTime, r.attendanceMode || 'Barcode', r.status]),
     ])
-    notify('Van / Bus QR Attendance CSV exported.')
+    notify('Van / Bus Barcode Attendance CSV exported.')
   }
 
   return (
     <div className="space-y-6">
       <ToastHost toast={toast} onClose={clearToast} />
       <PageHeader
-        title="Van / Bus QR Attendance"
-        subtitle="Track student transport pickup & drop scans by route, vehicle, and stoppage"
+        title="Van / Bus Barcode Attendance"
+        subtitle="Track student transport pickup & drop barcode scans by route, vehicle, and stoppage"
       >
         <button
           type="button"
@@ -376,12 +382,12 @@ export function QrVanBusAttendance() {
 
       <form onSubmit={handleScanSubmit} className="flex flex-wrap items-center gap-3 rounded-2xl border border-sky-200/80 bg-sky-50/70 p-4 shadow-sm">
         <div className="flex items-center gap-2 text-xs font-bold uppercase tracking-wide text-sky-700">
-          <ScanLine className="h-4 w-4" /> Bus QR Scanner ({applied.attendanceType})
+          <ScanLine className="h-4 w-4" /> Bus Barcode Scanner ({applied.attendanceType})
         </div>
         <input
           value={scanInput}
           onChange={(e) => setScanInput(e.target.value)}
-          placeholder="Scan student QR code (STU-1001), Admission No, or Name..."
+          placeholder="Scan van barcode (VAN-1001), Admission No, Roll No, or Name..."
           className="min-w-[260px] flex-1 rounded-xl border border-slate-200 bg-white px-3.5 py-2 text-sm outline-none focus:border-primary"
         />
         <button
@@ -389,7 +395,7 @@ export function QrVanBusAttendance() {
           disabled={scanning || !catalog.settings.transport?.enabled}
           className="inline-flex items-center gap-1.5 rounded-xl bg-primary px-4 py-2 text-xs font-semibold text-white hover:bg-primary/90 disabled:opacity-60"
         >
-          <QrCode className="h-4 w-4" /> {scanning ? 'Scanning...' : `Scan ${applied.attendanceType}`}
+          <ScanLine className="h-4 w-4" /> {scanning ? 'Scanning...' : `Scan Barcode (${applied.attendanceType})`}
         </button>
       </form>
 
@@ -452,6 +458,7 @@ export function QrVanBusAttendance() {
                 <th className="px-4 py-3">Photo</th>
                 <th className="px-4 py-3">Student Name</th>
                 <th className="px-4 py-3">Admission No</th>
+                <th className="px-4 py-3">Van Barcode</th>
                 <th className="px-4 py-3">Class & Section</th>
                 <th className="px-4 py-3">Route</th>
                 <th className="px-4 py-3">Vehicle No</th>
@@ -469,6 +476,7 @@ export function QrVanBusAttendance() {
                   <td className="px-4 py-3"><Avatar name={r.name} photo={r.photo} /></td>
                   <td className="px-4 py-3 font-medium text-slate-900">{r.name}</td>
                   <td className="px-4 py-3 font-mono text-xs text-slate-600">{r.admissionNo}</td>
+                  <td className="px-4 py-3 font-mono text-xs font-semibold text-indigo-700">{r.vanBarcode}</td>
                   <td className="px-4 py-3 text-slate-600">{r.className} ({r.section})</td>
                   <td className="px-4 py-3 text-slate-600">{r.routeName}</td>
                   <td className="px-4 py-3 font-mono text-xs text-slate-600">{r.vehicleNo}</td>
@@ -514,7 +522,7 @@ export function QrVanBusAttendance() {
                 </tr>
               ))}
               {visible.length === 0 && (
-                <tr><td colSpan={12} className="px-4 py-10 text-center text-sm text-slate-400">No Van / Bus QR attendance records matched your filter.</td></tr>
+                <tr><td colSpan={13} className="px-4 py-10 text-center text-sm text-slate-400">No Van / Bus barcode attendance records matched your filter.</td></tr>
               )}
             </tbody>
           </table>
@@ -522,7 +530,7 @@ export function QrVanBusAttendance() {
         <Paginator page={safePage} setPage={setPage} total={filtered.length} pageSize={PAGE_SIZE} label="records" />
       </div>
 
-      <Modal open={!!viewRow} onClose={() => setViewRow(null)} title="Van / Bus QR Scan Details">
+      <Modal open={!!viewRow} onClose={() => setViewRow(null)} title="Van / Bus Barcode Pass & Scan Details">
         {viewRow && (
           <div className="space-y-4 text-sm">
             <div className="flex flex-wrap items-center justify-between gap-4">
@@ -533,7 +541,7 @@ export function QrVanBusAttendance() {
                   <p className="text-xs text-slate-500">Admission #{viewRow.admissionNo} · {viewRow.branchName}</p>
                 </div>
               </div>
-              <QrPassVisual code={viewRow.qrCode || `STU-${viewRow.admissionNo}`} />
+              <BarcodeVisual code={viewRow.vanBarcode || `VAN-${viewRow.admissionNo}`} />
             </div>
             <div className="grid grid-cols-2 gap-3 rounded-xl bg-slate-50 p-3 text-xs">
               <div><span className="text-slate-400">Route:</span> <strong className="text-slate-700">{viewRow.routeName}</strong></div>
@@ -541,7 +549,7 @@ export function QrVanBusAttendance() {
               <div><span className="text-slate-400">Stoppage:</span> <strong className="text-slate-700">{viewRow.stoppageName}</strong></div>
               <div><span className="text-slate-400">Type:</span> <strong className="text-slate-700">{viewRow.attendanceType}</strong></div>
               <div><span className="text-slate-400">Scan Time:</span> <strong className="text-slate-700">{viewRow.scanTime}</strong></div>
-              <div><span className="text-slate-400">Status:</span> <strong className="text-slate-700">{viewRow.status}</strong></div>
+              <div><span className="text-slate-400">Mode / Status:</span> <strong className="text-slate-700">{viewRow.attendanceMode || 'Barcode'} · {viewRow.status}</strong></div>
             </div>
           </div>
         )}

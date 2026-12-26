@@ -185,7 +185,7 @@ export async function myTransportStatus(req, res) {
   const requestedId = req.query.studentId ? String(req.query.studentId) : ''
   const rawKey = req.user?.role === 'student' ? String(req.user.studentId || '') : requestedId
   if (!rawKey) {
-    return res.json({ access: null, allocation: null })
+    return res.json({ access: null, allocation: null, qrCode: '', vanBarcode: '' })
   }
   const snapshot = await loadTransportFeeControlSnapshot(db)
   const access = snapshot.buildSummaryForKey(rawKey)
@@ -193,7 +193,15 @@ export async function myTransportStatus(req, res) {
     const k = String(al?.studentId || '')
     return al?.status === 'Active' && (k === access.studentId || k === access.admissionNo || k === rawKey)
   }) || null
-  return res.json({ access, allocation: alloc })
+  const codeSeed = String(access?.admissionNo || alloc?.admissionNo || access?.studentId || rawKey).trim()
+  const qrCode = codeSeed ? `STU-${codeSeed}` : ''
+  const vanBarcode = codeSeed ? `VAN-${codeSeed}` : ''
+  return res.json({
+    access: access ? { ...access, qrCode, vanBarcode } : null,
+    allocation: alloc ? { ...alloc, qrCode, vanBarcode } : null,
+    qrCode,
+    vanBarcode,
+  })
 }
 
 export async function saveState(req, res) {

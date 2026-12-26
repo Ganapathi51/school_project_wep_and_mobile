@@ -111,7 +111,7 @@ const SIDEBAR_GROUPS = [
   {
     id: 'campus',
     label: 'Attendance & Campus',
-    ids: ['attendance', 'qr_attendance', 'daily_activities', 'incidents', 'property_maintenance', 'events', 'supervision', 'staff_duties'],
+    ids: ['attendance', 'qr_attendance', 'leave_requests', 'daily_activities', 'incidents', 'property_maintenance', 'events', 'supervision', 'staff_duties'],
   },
   {
     id: 'finance',

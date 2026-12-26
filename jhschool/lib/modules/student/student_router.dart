@@ -1,4 +1,5 @@
 import 'package:flutter/material.dart';
+import 'package:jhschool/modules/shared/screens/leave_management_screen.dart';
 import 'package:jhschool/modules/teacher/screens/daily_activity_management_screen.dart';
 import 'package:jhschool/state/app_state.dart';
 import 'screens/attendance_screen.dart';
@@ -35,6 +36,8 @@ class StudentRouter {
     'gallery',
     'teachers',
     'teacher',
+    'leave-requests',
+    'leave',
   };
 
   static bool isCustomScreen(String screen) =>
@@ -48,6 +51,9 @@ class StudentRouter {
         return StudentProfileScreen(state: state);
       case 'attendance':
         return AttendanceScreen(state: state);
+      case 'leave-requests':
+      case 'leave':
+        return LeaveManagementScreen(state: state);
       case 'homework':
         return HomeworkScreen(state: state);
       case 'timetable':

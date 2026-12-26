@@ -4,6 +4,7 @@ import { studentDirectory } from '../../seed-data/studentDirectoryData.js'
 import { initialEvents, initialEventTypes } from '../../seed-data/eventsData.js'
 import { initialDepartments, initialDesignations, initialEmployees } from '../../seed-data/employeeData.js'
 import { initialIdCardTemplates } from '../../seed-data/idCardData.js'
+import { initialCertificateTemplates } from '../../seed-data/certificateData.js'
 import { initialAcademicState } from '../../seed-data/academicData.js'
 import {
   defaultGradeRanges,
@@ -290,6 +291,43 @@ export async function createTables() {
     ) ENGINE=InnoDB
   `)
 
+  await db.query(`
+    CREATE TABLE IF NOT EXISTS certificate_templates (
+      id VARCHAR(80) NOT NULL PRIMARY KEY,
+      branch_id VARCHAR(32) NOT NULL,
+      certificate_type VARCHAR(64) NOT NULL,
+      applicable_user VARCHAR(32) NOT NULL,
+      record_data JSON NOT NULL,
+      logo_data LONGTEXT NULL,
+      background_data LONGTEXT NULL,
+      principal_sign_data LONGTEXT NULL,
+      authorized_sign_data LONGTEXT NULL,
+      seal_data LONGTEXT NULL,
+      created_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP,
+      updated_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
+      INDEX certificate_templates_type_idx (certificate_type, applicable_user, branch_id)
+    ) ENGINE=InnoDB
+  `)
+
+  await db.query(`
+    CREATE TABLE IF NOT EXISTS issued_certificates (
+      id VARCHAR(80) NOT NULL PRIMARY KEY,
+      certificate_no VARCHAR(48) NOT NULL UNIQUE,
+      template_id VARCHAR(80) NOT NULL,
+      certificate_type VARCHAR(64) NOT NULL,
+      applicable_user VARCHAR(32) NOT NULL,
+      holder_id VARCHAR(80) NOT NULL,
+      branch_id VARCHAR(32) NOT NULL,
+      issue_date VARCHAR(24) NOT NULL DEFAULT '',
+      expiry_date VARCHAR(24) NOT NULL DEFAULT '',
+      status VARCHAR(24) NOT NULL DEFAULT 'Issued',
+      record_data JSON NOT NULL,
+      created_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP,
+      updated_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
+      INDEX issued_certificates_idx (certificate_type, branch_id, created_at)
+    ) ENGINE=InnoDB
+  `)
+
   for (const tbl of [
     'academic_collections',
     'homework_collections',
@@ -337,6 +375,55 @@ export async function createTables() {
       created_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP,
       updated_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
       INDEX qr_lookup_idx (qr_type, att_date, branch_id)
+    ) ENGINE=InnoDB
+  `)
+
+  await db.query(`
+    CREATE TABLE IF NOT EXISTS attendance_approval_requests (
+      id VARCHAR(80) NOT NULL PRIMARY KEY,
+      source_kind VARCHAR(16) NOT NULL,
+      att_type VARCHAR(32) NOT NULL,
+      att_date VARCHAR(24) NOT NULL,
+      branch_id VARCHAR(32) NOT NULL,
+      context_key VARCHAR(160) NOT NULL,
+      status VARCHAR(24) NOT NULL DEFAULT 'Pending',
+      requested_by VARCHAR(160) NOT NULL,
+      requested_by_role VARCHAR(32) NOT NULL,
+      request_reason VARCHAR(500) NOT NULL,
+      reviewed_by VARCHAR(160) NULL,
+      reviewed_at TIMESTAMP NULL,
+      review_notes VARCHAR(500) NULL,
+      payload_data JSON NOT NULL,
+      created_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP,
+      updated_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
+      INDEX att_approval_status_idx (status, att_date, branch_id)
+    ) ENGINE=InnoDB
+  `)
+
+  await db.query(`
+    CREATE TABLE IF NOT EXISTS leave_requests (
+      id VARCHAR(64) NOT NULL PRIMARY KEY,
+      branch_id VARCHAR(32) NOT NULL,
+      applicant_role VARCHAR(32) NOT NULL,
+      applicant_user_id INT NULL,
+      person_id VARCHAR(80) NOT NULL DEFAULT '',
+      person_name VARCHAR(200) NOT NULL,
+      department_or_class VARCHAR(160) NOT NULL DEFAULT '',
+      leave_type VARCHAR(64) NOT NULL,
+      from_date VARCHAR(24) NOT NULL,
+      to_date VARCHAR(24) NOT NULL,
+      days_count INT NOT NULL DEFAULT 1,
+      reason VARCHAR(1000) NOT NULL,
+      attachment_name VARCHAR(255) NOT NULL DEFAULT '',
+      status VARCHAR(24) NOT NULL DEFAULT 'Pending',
+      reviewed_by_user_id INT NULL,
+      reviewed_by_name VARCHAR(160) NOT NULL DEFAULT '',
+      review_remarks VARCHAR(500) NOT NULL DEFAULT '',
+      reviewed_at TIMESTAMP NULL,
+      synced_to_attendance TINYINT(1) NOT NULL DEFAULT 0,
+      created_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP,
+      updated_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
+      INDEX leave_status_idx (status, branch_id, applicant_role)
     ) ENGINE=InnoDB
   `)
 
@@ -966,6 +1053,29 @@ export async function ensureSchemaAndSeed() {
         category.branchId,
         JSON.stringify(category),
       ])
+    }
+  }
+
+  const certTplCount = await get('SELECT COUNT(*) AS count FROM certificate_templates')
+  if (Number(certTplCount.count) === 0) {
+    for (const tpl of initialCertificateTemplates) {
+      await run(
+        `INSERT INTO certificate_templates
+          (id, branch_id, certificate_type, applicable_user, record_data, logo_data, background_data, principal_sign_data, authorized_sign_data, seal_data)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+        [
+          tpl.id,
+          String(tpl.branchId || '1'),
+          tpl.certificateType || 'Bonafide Certificate',
+          tpl.applicableUser || 'Student',
+          JSON.stringify({ ...tpl, logo: '', backgroundImage: '', principalSignature: '', authorizedSignature: '', sealImage: '' }),
+          tpl.logo || '',
+          tpl.backgroundImage || '',
+          tpl.principalSignature || '',
+          tpl.authorizedSignature || '',
+          tpl.sealImage || '',
+        ],
+      )
     }
   }
 
